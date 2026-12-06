@@ -88,3 +88,38 @@ def test_decompress_hex(capsys):
 def test_decompress_flow(game_pcap, capsys):
     out = run(capsys, "decompress", str(game_pcap), "--flow", "3")
     assert out.count("verdict: nothing decompressed") == 2
+
+
+def test_frames(game_pcap, capsys):
+    out = run(capsys, "frames", str(game_pcap), "--flow", "3")
+    assert out.count("verdict: u16le+hdr parses cleanly") == 2
+    assert "[0e 00] 21 04 ef be 00 00 d2 04 00 00 01 00" in out
+
+
+def test_near_marker_single(game_pcap, capsys):
+    out = run(capsys, "near-marker", str(game_pcap), "--marker", "2", "--window", "400ms")
+    assert "framing c2s: u16le+hdr, s2c: u16le+hdr" in out
+    assert 'M2 "cast 2" at +4.000s' in out
+    assert "S→C 2104  ×1 here, ×3 in flow, sizes 14" in out
+    assert re.search(r"\+0\.2\d0s\s+14B  0e 00 21 04 ef be 00 00 15 05 00 00 01 00", out)
+    assert "C→S 1000  ×1 here, ×3 in flow" in out
+
+
+def test_near_marker_many(game_pcap, capsys):
+    out = run(capsys, "near-marker", str(game_pcap), "--marker", "all", "--window", "400ms")
+    assert re.search(r"S→C\s+2104\s+3/3\s+3\s+3", out)
+    assert "0100" not in out  # the welcome message is not near any marker
+
+
+def test_diff_table_and_compare(game_pcap, capsys):
+    out = run(capsys, "diff", str(game_pcap), "--dir", "s2c")
+    assert re.search(r"S→C\s+2104\s+3\s+14", out)
+    out = run(capsys, "diff", str(game_pcap), "--opcode", "2104", "--field", "8:u32le")
+    assert "changing bytes: +8, +9, +10" in out
+    assert [int(x) for x in re.findall(r"8:u32le=(\d+)", out)] == DAMAGES
+    assert 'M3 "cast 3" +' in out
+
+
+def test_diff_marker_filter(game_pcap, capsys):
+    out = run(capsys, "diff", str(game_pcap), "--opcode", "2104", "--marker", "1", "--window", "400ms", "--field", "8:u32le")
+    assert re.findall(r"8:u32le=(\d+)", out) == ["1234"]
