@@ -10,6 +10,7 @@ pub struct Hotkeys {
     pub toggle_view: String,
     pub click_through: String,
     pub reset: String,
+    pub counting: String,
 }
 
 impl Default for Hotkeys {
@@ -18,6 +19,7 @@ impl Default for Hotkeys {
             toggle_view: "Ctrl+Shift+M".into(),
             click_through: "Ctrl+Shift+L".into(),
             reset: "Ctrl+Shift+R".into(),
+            counting: "Ctrl+Shift+P".into(),
         }
     }
 }
@@ -35,6 +37,8 @@ pub struct Settings {
     pub hotkeys: Hotkeys,
     /// Delete saved fights older than this many days; 0 keeps them forever.
     pub history_days: u32,
+    /// Start with counting paused (e.g. to count only boss fights).
+    pub start_paused: bool,
 }
 
 impl Default for Settings {
@@ -48,6 +52,7 @@ impl Default for Settings {
             start_in_overlay: false,
             hotkeys: Hotkeys::default(),
             history_days: 0,
+            start_paused: false,
         }
     }
 }

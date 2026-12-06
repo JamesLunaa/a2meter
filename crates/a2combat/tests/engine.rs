@@ -552,3 +552,28 @@ fn summon_deaths_are_not_listed() {
     );
     assert!(finish(e)[0].deaths.is_empty());
 }
+
+#[test]
+fn paused_counting_ignores_combat_but_follows_names() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &spawn(MOB, 2_300_310, None));
+    e.handle(10, &dmg(ME, MOB, 100));
+    e.set_counting(false);
+    assert!(e.current().is_none(), "pausing ends the fight");
+    assert_eq!(e.finished().len(), 1);
+
+    e.handle(20, &dmg(ME, MOB, 999)); // not counted
+    e.handle(30, &Message::PartyList(vec![party_member(2, 0, "Ally")]));
+    player(&mut e, ALLY, "Ally"); // learned while paused
+    e.handle(40, &spawn(101, 2_300_311, None));
+    assert!(e.current().is_none());
+
+    e.set_counting(true);
+    e.handle(50, &dmg(ALLY, 101, 70));
+    let s = finish(e);
+    assert_eq!(s.len(), 2);
+    assert_eq!(s[1].main_target.as_deref(), Some("NPC 2300311"));
+    assert!(row(&s[1], "Ally").in_party);
+    assert_eq!(s[1].total_damage, 70);
+}

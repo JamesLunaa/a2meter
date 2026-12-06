@@ -20,6 +20,9 @@
 | Ctrl+Shift+M | switch between overlay and window |
 | Ctrl+Shift+L | lock the overlay (clicks go through to the game) / unlock |
 | Ctrl+Shift+R | end the current fight now |
+| Ctrl+Shift+P | start / pause counting fights |
+
+**Start / Pause:** ⏸ Pause (window header, overlay bar or Ctrl+Shift+P) ends the running fight and stops counting; ▶ Start resumes. While paused the meter keeps reading the game quietly, so names, your party and NPCs are still right when you start again (e.g. just before a boss). Settings can start the app paused.
 
 Hotkeys, overlay opacity and size, fight timeout and "start in overlay mode" are in Settings.
 

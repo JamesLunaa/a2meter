@@ -13,8 +13,9 @@ const defaultSettings: Settings = {
   overlay_opacity: 0.85,
   overlay_scale: 1,
   start_in_overlay: false,
-  hotkeys: { toggle_view: "Ctrl+Shift+M", click_through: "Ctrl+Shift+L", reset: "Ctrl+Shift+R" },
+  hotkeys: { toggle_view: "Ctrl+Shift+M", click_through: "Ctrl+Shift+L", reset: "Ctrl+Shift+R", counting: "Ctrl+Shift+P" },
   history_days: 0,
+  start_paused: false,
 };
 let mockSettings = structuredClone(defaultSettings);
 let mockView: ViewState = { click_through: false };
@@ -98,6 +99,12 @@ export async function saveSettings(settings: Settings): Promise<void> {
 export async function setOverlayOpacity(opacity: number): Promise<void> {
   if (inTauri) return invoke("set_overlay_opacity", { opacity });
   mockSettings.overlay_opacity = opacity;
+}
+
+/** Start (true) or pause (false) counting fights. */
+export async function setCounting(on: boolean): Promise<void> {
+  if (inTauri) return invoke("set_counting", { on });
+  mockNotices.forEach((show) => show(on ? "Counting started" : "Counting paused: fights aren't recorded"));
 }
 
 export async function resetFight(): Promise<void> {

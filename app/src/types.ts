@@ -82,6 +82,8 @@ export interface Status {
   packets: number;
   game_connections: number;
   recording: string | null;
+  /** Fights are being counted (false while paused). */
+  counting: boolean;
 }
 
 export interface Snapshot {
@@ -95,6 +97,7 @@ export interface Hotkeys {
   toggle_view: string;
   click_through: string;
   reset: string;
+  counting: string;
 }
 
 export interface Settings {
@@ -106,6 +109,7 @@ export interface Settings {
   start_in_overlay: boolean;
   hotkeys: Hotkeys;
   history_days: number;
+  start_paused: boolean;
 }
 
 /** One saved fight in the history list. */

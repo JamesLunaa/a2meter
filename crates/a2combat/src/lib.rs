@@ -8,6 +8,8 @@
 //!   the same enemies as you, plus actors whose amounts raise an ally's HP (healers).
 //!   Enemies are actors that allies damage or that lower an ally's HP.
 //! - A new own identity means a new zone: actor ids change, so classification starts over.
+//! - While counting is paused, nothing is counted (no fights start), but names, party, NPC
+//!   spawns and HP are still followed so fights after resuming are labeled correctly.
 //! - Amounts from a non-enemy to an ally are heal candidates. The target's next HP update
 //!   decides: HP gained (plus damage taken meanwhile) is credited as effective healing, capped
 //!   at the amount. Without any HP change the heal was all overheal.
@@ -157,6 +159,7 @@ pub struct Engine {
     current: Option<Encounter>,
     finished: Vec<EncounterSummary>,
     next_id: u64,
+    counting: bool,
 }
 
 impl Engine {
@@ -180,6 +183,7 @@ impl Engine {
             current: None,
             finished: Vec::new(),
             next_id: 1,
+            counting: true,
         }
     }
 
@@ -264,6 +268,19 @@ impl Engine {
         id
     }
 
+    /// Whether fights are being counted (see [`Engine::set_counting`]).
+    pub fn counting(&self) -> bool {
+        self.counting
+    }
+
+    /// Pauses or resumes counting. Pausing ends the running fight.
+    pub fn set_counting(&mut self, on: bool) {
+        if !on {
+            self.close();
+        }
+        self.counting = on;
+    }
+
     /// Finished encounters, oldest first.
     pub fn finished(&self) -> &[EncounterSummary] {
         &self.finished
@@ -305,6 +322,21 @@ impl Engine {
 
     pub fn handle(&mut self, at: i64, msg: &Message) {
         self.tick(at);
+        if !self.counting {
+            match msg {
+                Message::Damage(_)
+                | Message::Tick(_)
+                | Message::Death(_)
+                | Message::CombatToggle(_) => return,
+                Message::Points(p) => {
+                    if let Some(hp) = p.hp {
+                        self.hp.insert(p.actor, hp);
+                    }
+                    return;
+                }
+                _ => {} // names, party, spawns, effects (no fight, so nothing is counted)
+            }
+        }
         match msg {
             Message::OwnIdentity(id) => {
                 if self.self_id.is_some_and(|old| old != id.actor) {

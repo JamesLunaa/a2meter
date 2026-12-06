@@ -66,6 +66,7 @@ pub fn run(args: LiveArgs) -> Result<(), String> {
         keep_finished: usize::MAX,
         on_finished: None,
         npc_names: Default::default(),
+        counting: true,
     });
 
     let interval = Duration::from_secs(args.interval_s.max(1));

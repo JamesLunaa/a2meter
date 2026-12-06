@@ -40,6 +40,8 @@ pub struct Options {
     pub on_finished: Option<Sender<EncounterSummary>>,
     /// User-given NPC names by mob code.
     pub npc_names: HashMap<u32, String>,
+    /// Start counting fights right away (otherwise paused until [`Service::set_counting`]).
+    pub counting: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -63,6 +65,8 @@ pub struct Status {
     pub packets: u64,
     pub game_connections: usize,
     pub recording: Option<String>,
+    /// Fights are being counted (false while paused).
+    pub counting: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -79,6 +83,7 @@ enum Command {
     Reset,
     Stop,
     NpcNames(HashMap<u32, String>),
+    Counting(bool),
 }
 
 pub struct Service {
@@ -125,6 +130,12 @@ impl Service {
     /// Ends the running fight now.
     pub fn reset(&self) {
         let _ = self.tx.send(Command::Reset);
+    }
+
+    /// Pauses or resumes counting fights; pausing ends the running fight. Traffic is still
+    /// read while paused, so names and the party stay known.
+    pub fn set_counting(&self, on: bool) {
+        let _ = self.tx.send(Command::Counting(on));
     }
 
     /// Replaces the user-given NPC names (mob code → name).
@@ -195,6 +206,7 @@ impl Worker {
             ..Config::default()
         });
         engine.set_npc_names(opts.npc_names.clone());
+        engine.set_counting(opts.counting);
         Self {
             shared,
             rx,
@@ -232,6 +244,7 @@ impl Worker {
         }
         self.forwarded = self.engine.finished().len();
         self.seq += 1;
+        self.status.counting = self.engine.counting();
         let snap = Snapshot {
             seq: self.seq,
             status: self.status.clone(),
@@ -263,6 +276,7 @@ impl Worker {
                 Command::Reset => self.engine.close(),
                 Command::Stop => self.stopped = true,
                 Command::NpcNames(names) => self.engine.set_npc_names(names),
+                Command::Counting(on) => self.engine.set_counting(on),
             }
         }
         !self.stopped

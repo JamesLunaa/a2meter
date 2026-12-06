@@ -6,7 +6,7 @@ import FightSummary from "./components/FightSummary.vue";
 import PlayerDetail from "./components/PlayerDetail.vue";
 import PlayerTable from "./components/PlayerTable.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
-import { resetFight, toggleView, useNotice, useSettings, useSnapshot } from "./backend";
+import { resetFight, setCounting, toggleView, useNotice, useSettings, useSnapshot } from "./backend";
 import type { Encounter } from "./types";
 
 type Tab = "live" | "fights" | "deaths" | "settings";
@@ -33,14 +33,21 @@ const statusText = computed(() => {
   if (!st) return "Starting…";
   switch (st.state) {
     case "waiting_for_game": return "Waiting for Aion 2…";
-    case "capturing": return st.game_connections ? "Capturing" : "Connected, waiting for game traffic…";
+    case "capturing":
+      if (!st.counting) return "Paused: not counting";
+      return st.game_connections ? "Capturing" : "Connected, waiting for game traffic…";
     case "replaying": return "Replaying a recording";
     case "finished": return "Stopped";
     case "error": return `Error: ${st.message}`;
     default: return "Starting…";
   }
 });
-const statusClass = computed(() => snap.value?.status.state ?? "starting");
+const statusClass = computed(() => {
+  const st = snap.value?.status;
+  if (st && !st.counting && (st.state === "capturing" || st.state === "replaying")) return "paused";
+  return st?.state ?? "starting";
+});
+const counting = computed(() => snap.value?.status.counting ?? true);
 </script>
 
 <template>
@@ -55,6 +62,12 @@ const statusClass = computed(() => snap.value?.status.state ?? "starting");
       <span class="spacer" />
       <span class="status" :class="statusClass" :title="snap?.status.device">● {{ statusText }}</span>
       <button
+        class="count"
+        :class="{ paused: !counting }"
+        :title="`${counting ? 'Pause counting (fights stop being recorded)' : 'Start counting fights'} (${settings.hotkeys.counting})`"
+        @click="setCounting(!counting)"
+      >{{ counting ? "⏸ Pause" : "▶ Start" }}</button>
+      <button
         :disabled="!snap?.current"
         :title="snap?.current ? `End the current fight now (${settings.hotkeys.reset})` : 'No fight running'"
         @click="resetFight"
@@ -67,11 +80,15 @@ const statusClass = computed(() => snap.value?.status.state ?? "starting");
       <template v-if="tab === 'live'">
         <template v-if="liveFight">
           <FightSummary :fight="liveFight" :state="snap?.current ? 'live' : 'ended'" />
-          <p v-if="!snap?.current" class="muted note">Showing the last fight. Your next hit starts a new one.</p>
+          <p v-if="!snap?.current" class="muted note">
+            {{ counting ? "Showing the last fight. Your next hit starts a new one." : "Counting is paused. Press Start to count fights again." }}
+          </p>
           <PlayerTable :players="liveFight.players" :selected="shownPlayer?.id" @select="selectedPlayer = $event" />
           <PlayerDetail v-if="shownPlayer" :player="shownPlayer" class="gap" />
         </template>
-        <p v-else class="muted empty">No fights yet. Start fighting and they'll show up here.</p>
+        <p v-else class="muted empty">
+          {{ counting ? "No fights yet. Start fighting and they'll show up here." : "Counting is paused. Press Start when you want fights counted." }}
+        </p>
       </template>
 
       <FightHistory v-else-if="tab === 'fights'" />
@@ -147,6 +164,13 @@ nav {
 }
 .status.error {
   color: var(--bad);
+}
+.status.paused,
+.count.paused {
+  color: var(--accent);
+}
+.count.paused {
+  border-color: var(--accent);
 }
 .error-box {
   margin: 0 0 12px;

@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import {
   setClickThrough,
+  setCounting,
   setOverlayOpacity,
   toggleView,
   useNotice,
@@ -31,7 +32,9 @@ function wheelOpacity(e: WheelEvent) {
   setOpacity(settings.value.overlay_opacity + (e.deltaY < 0 ? 0.05 : -0.05));
 }
 
+const counting = computed(() => snap.value?.status.counting ?? true);
 const idleText = computed(() => {
+  if (!counting.value) return "Paused";
   switch (snap.value?.status.state) {
     case "waiting_for_game": return "Waiting for Aion 2…";
     case "error": return "Error, open the window for details";
@@ -45,12 +48,19 @@ const idleText = computed(() => {
     <div class="bar" data-tauri-drag-region>
       <span v-if="notice" class="target notice" data-tauri-drag-region>{{ notice }}</span>
       <template v-else-if="fight">
-        <span v-if="!snap?.current" class="ended" data-tauri-drag-region>Ended</span>
+        <span v-if="!counting" class="ended paused" data-tauri-drag-region>Paused</span>
+        <span v-else-if="!snap?.current" class="ended" data-tauri-drag-region>Ended</span>
         <span class="target" data-tauri-drag-region>{{ fight.main_target ?? "Fight" }}</span>
         <span class="num" data-tauri-drag-region>{{ dur(fight.duration_s) }}</span>
         <span class="num" data-tauri-drag-region>{{ short(fight.total_damage) }}</span>
       </template>
       <span v-else class="target muted" data-tauri-drag-region>{{ idleText }}</span>
+      <button
+        class="icon"
+        :class="{ on: !counting }"
+        :title="`${counting ? 'Pause' : 'Start'} counting (${settings.hotkeys.counting})`"
+        @click="setCounting(!counting)"
+      >{{ counting ? "⏸" : "▶" }}</button>
       <button
         class="icon"
         :class="{ on: showOpacity }"
@@ -119,6 +129,9 @@ const idleText = computed(() => {
   white-space: nowrap;
 }
 .notice {
+  color: var(--accent);
+}
+.ended.paused {
   color: var(--accent);
 }
 .ended {

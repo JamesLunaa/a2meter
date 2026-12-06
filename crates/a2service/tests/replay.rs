@@ -69,6 +69,7 @@ fn replays_a_recording() {
         keep_finished: 10,
         on_finished: Some(tx),
         npc_names: Default::default(),
+        counting: true,
     });
     let started = Instant::now();
     let snap = loop {

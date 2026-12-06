@@ -94,6 +94,7 @@ export function mockSnapshot(elapsedMs: number): Snapshot {
       packets: Math.floor(elapsedMs * 3.1),
       game_connections: 1,
       recording: "C:\\a2meter\\recordings\\a2meter_20261206_153045.pcap",
+      counting: true,
     },
     current: encounter(3, now - seconds * 1000, seconds, false),
     finished: [
