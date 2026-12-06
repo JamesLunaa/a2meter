@@ -28,14 +28,27 @@ async function listen<T>(event: string, handler: (payload: T) => void): Promise<
   return listen<T>(event, (e) => handler(e.payload));
 }
 
+/** Invokes until it succeeds: a window can load before the app has finished starting. */
+async function invokeWhenReady<T>(cmd: string): Promise<T> {
+  for (;;) {
+    try {
+      return await invoke<T>(cmd);
+    } catch {
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+}
+
 /** Live snapshot, updated ~4×/s. */
 export function useSnapshot(): Ref<Snapshot | null> {
   const snap = ref<Snapshot | null>(null);
   let stop: (() => void) | undefined;
   onMounted(async () => {
     if (inTauri) {
-      snap.value = await invoke<Snapshot>("get_snapshot");
+      // listen first so no update falls between the two calls
       stop = await listen<Snapshot>("snapshot", (s) => (snap.value = s));
+      const first = await invokeWhenReady<Snapshot>("get_snapshot");
+      if (!snap.value || first.seq > snap.value.seq) snap.value = first;
     } else {
       const started = Date.now();
       const tick = () => (snap.value = mockSnapshot(Date.now() - started));
@@ -53,8 +66,8 @@ export function useSettings(): Ref<Settings> {
   const settings = ref<Settings>(structuredClone(defaultSettings));
   let stop: (() => void) | undefined;
   onMounted(async () => {
-    settings.value = await getSettings();
     if (inTauri) stop = await listen<Settings>("settings", (s) => (settings.value = s));
+    settings.value = await getSettings();
   });
   onUnmounted(() => stop?.());
   return settings;
@@ -65,15 +78,15 @@ export function useViewState(): Ref<ViewState> {
   const view = ref<ViewState>({ click_through: false });
   let stop: (() => void) | undefined;
   onMounted(async () => {
-    view.value = inTauri ? await invoke<ViewState>("get_view_state") : mockView;
     if (inTauri) stop = await listen<ViewState>("view-state", (v) => (view.value = v));
+    view.value = inTauri ? await invokeWhenReady<ViewState>("get_view_state") : mockView;
   });
   onUnmounted(() => stop?.());
   return view;
 }
 
 export async function getSettings(): Promise<Settings> {
-  return inTauri ? invoke<Settings>("get_settings") : structuredClone(mockSettings);
+  return inTauri ? invokeWhenReady<Settings>("get_settings") : structuredClone(mockSettings);
 }
 
 export async function saveSettings(settings: Settings): Promise<void> {

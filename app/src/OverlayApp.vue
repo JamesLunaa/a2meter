@@ -9,7 +9,13 @@ const view = useViewState();
 
 const fight = computed(() => snap.value?.current ?? snap.value?.finished[0] ?? null);
 const rows = computed(() => (fight.value?.players ?? []).filter((p) => p.damage > 0 || p.heal_effective > 0).slice(0, 8));
-const waiting = computed(() => snap.value?.status.state === "waiting_for_game");
+const idleText = computed(() => {
+  switch (snap.value?.status.state) {
+    case "waiting_for_game": return "Waiting for Aion 2…";
+    case "error": return "Error, open the window for details";
+    default: return "No fight yet";
+  }
+});
 </script>
 
 <template>
@@ -20,7 +26,7 @@ const waiting = computed(() => snap.value?.status.state === "waiting_for_game");
         <span class="num" data-tauri-drag-region>{{ dur(fight.duration_s) }}</span>
         <span class="num" data-tauri-drag-region>{{ short(fight.total_damage) }}</span>
       </template>
-      <span v-else class="target muted" data-tauri-drag-region>{{ waiting ? "Waiting for Aion 2…" : "No fight yet" }}</span>
+      <span v-else class="target muted" data-tauri-drag-region>{{ idleText }}</span>
       <button class="icon" :title="`Open the window (${settings.hotkeys.toggle_view})`" @click="toggleView">▣</button>
       <button
         class="lock icon"
