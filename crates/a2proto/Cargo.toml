@@ -1,0 +1,10 @@
+[package]
+name = "a2proto"
+description = "Aion 2 game protocol: framing, LZ4 envelopes and message decoders (see docs/PROTOCOL.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lz4_flex.workspace = true
