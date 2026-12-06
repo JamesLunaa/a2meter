@@ -55,3 +55,36 @@ def test_find_summary(game_pcap, capsys):
 def test_find_not_found(game_pcap, capsys):
     out = run(capsys, "find", str(game_pcap), "--value", "424242")
     assert "not found" in out
+
+
+def test_entropy_plain_game_flow(game_pcap, capsys):
+    out = run(capsys, "entropy", str(game_pcap), "--flow", "3", "--windows")
+    assert "verdict:" in out and "⚠" not in out
+
+
+def test_entropy_warns_on_encrypted(tmp_path, capsys):
+    import random
+
+    from pcapgen import TcpConn, write
+
+    rng = random.Random(9)
+    conn = TcpConn(("192.168.1.10", 50001), ("203.0.113.7", 7777)).handshake()
+    for _ in range(300):
+        conn.send(rng.choice(["c2s", "s2c"]), rng.randbytes(rng.randint(40, 400)))
+    path = write(tmp_path / "enc.pcap", conn.frames)
+    out = run(capsys, "entropy", str(path), "--flow", "1")
+    assert out.count("LIKELY ENCRYPTED") == 2
+    assert "⚠ Looks encrypted" in out
+
+
+def test_decompress_hex(capsys):
+    import zlib
+
+    out = run(capsys, "decompress", "--hex", (b"\xaa\xbb" + zlib.compress(b"hello hello hello hello")).hex())
+    assert "zlib at +2: " in out
+    assert "|hello hello hell|" in out
+
+
+def test_decompress_flow(game_pcap, capsys):
+    out = run(capsys, "decompress", str(game_pcap), "--flow", "3")
+    assert out.count("verdict: nothing decompressed") == 2
