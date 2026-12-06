@@ -5,8 +5,14 @@ import { dur, num, short } from "../format";
 import type { Encounter } from "../types";
 
 // `state` adds a Live/Ended tag (the Live tab shows the last fight once one ends).
-const props = defineProps<{ fight: Encounter; state?: "live" | "ended" }>();
-const partyDps = computed(() => props.fight.total_damage / Math.max(props.fight.duration_s, 1));
+// `targetId` (v-model) picks "damage vs" one target; null = all targets.
+const props = defineProps<{ fight: Encounter; state?: "live" | "ended"; targetId?: number | null }>();
+const emit = defineEmits<{ "update:targetId": [id: number | null] }>();
+const target = computed(() => props.fight.targets?.find((t) => t.id === props.targetId) ?? null);
+const duration = computed(() => target.value?.duration_s ?? props.fight.duration_s);
+const total = computed(() => target.value?.damage ?? props.fight.total_damage);
+const partyDps = computed(() => total.value / Math.max(duration.value, 1));
+const pickable = computed(() => (props.fight.targets?.length ?? 0) > 1);
 
 // naming an NPC target (by mob code); applies to live fights and saved history
 const editing = ref(false);
@@ -49,8 +55,18 @@ async function saveName() {
       >✎</button>
     </span>
     <span v-if="fight.pvp" class="tag pvp">PvP</span>
-    <span><span class="muted">Time</span> <span class="num">{{ dur(fight.duration_s) }}</span></span>
-    <span><span class="muted">Total</span> <span class="num">{{ short(fight.total_damage) }}</span></span>
+    <label v-if="pickable" class="picker" title="Show damage against all targets or just one">
+      <span class="muted">Damage vs</span>
+      <select
+        :value="targetId ?? ''"
+        @change="emit('update:targetId', ($event.target as HTMLSelectElement).value === '' ? null : Number(($event.target as HTMLSelectElement).value))"
+      >
+        <option value="">All targets</option>
+        <option v-for="t in fight.targets" :key="t.id" :value="t.id">{{ t.name }} ({{ short(t.damage) }})</option>
+      </select>
+    </label>
+    <span><span class="muted">Time</span> <span class="num">{{ dur(duration) }}</span></span>
+    <span><span class="muted">Total</span> <span class="num">{{ short(total) }}</span></span>
     <span><span class="muted">Party DPS</span> <span class="num">{{ num(partyDps) }}</span></span>
     <span v-if="fight.deaths.length" class="bad">{{ fight.deaths.length }} death{{ fight.deaths.length > 1 ? "s" : "" }}</span>
   </div>
@@ -93,6 +109,11 @@ async function saveName() {
 .rename {
   font-size: 15px;
   width: 260px;
+}
+.picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .tag.pvp {
   border-color: var(--bad);

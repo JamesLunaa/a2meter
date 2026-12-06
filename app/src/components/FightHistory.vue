@@ -8,6 +8,7 @@ import FightCompare from "./FightCompare.vue";
 import FightSummary from "./FightSummary.vue";
 import PlayerDetail from "./PlayerDetail.vue";
 import PlayerTable from "./PlayerTable.vue";
+import { useTargetView } from "../targets";
 
 const PAGE = 100;
 const periods = { all: "All time", today: "Today", week: "Last 7 days", month: "Last 30 days" } as const;
@@ -22,7 +23,8 @@ const error = ref("");
 const selectedId = ref<number | null>(null);
 const fight = ref<Encounter | null>(null);
 const playerId = ref<number | null>(null);
-const playerRow = computed(() => fight.value?.players.find((p) => p.id === playerId.value) ?? null);
+const view = useTargetView(fight);
+const playerRow = computed(() => view.players.value.find((p) => p.id === playerId.value) ?? null);
 
 // up to two fights ticked for comparing, oldest tick first
 const picked = ref<number[]>([]);
@@ -144,8 +146,8 @@ load();
             <span class="spacer" />
             <button class="danger" @click="remove">Delete fight</button>
           </div>
-          <FightSummary :fight="fight" />
-          <PlayerTable :players="fight.players" :selected="playerId" @select="playerId = $event" />
+          <FightSummary v-model:target-id="view.targetId.value" :fight="fight" />
+          <PlayerTable :players="view.players.value" :selected="playerId" @select="playerId = $event" />
           <PlayerDetail v-if="playerRow" :player="playerRow" class="gap" />
           <h4 v-if="fight.deaths.length">Deaths</h4>
           <DeathList v-if="fight.deaths.length" :deaths="fight.deaths" />

@@ -718,3 +718,34 @@ fn leaving_the_zone_mid_fight_ends_it() {
     assert!(e.current().is_none());
     assert_eq!(e.finished()[0].total_damage, 5_000);
 }
+
+#[test]
+fn damage_is_also_split_per_target() {
+    let mut e = boss_fight();
+    e.handle(1_000, &hit(ME, BOSS, Some(4_000), 3, 0, 0)); // crit
+    e.handle(2_000, &dmg(ME, ADD, 500));
+    e.handle(3_000, &dmg(ALLY, ADD, 1_500));
+    e.handle(4_000, &dmg(600, BOSS, 200)); // a summon, owner not known yet
+    e.handle(4_500, &spawn(600, 2_920_740, Some(ALLY)));
+    e.handle(11_000, &dmg(ME, BOSS, 4_000));
+    let s = finish(e);
+    let t = &s[0].targets;
+    assert_eq!(
+        t.iter()
+            .map(|t| (t.name.as_str(), t.damage))
+            .collect::<Vec<_>>(),
+        vec![("NPC 2300311", 8_200), ("NPC 2300306", 2_000)]
+    );
+    let boss = &t[0];
+    assert_eq!(boss.mob_code, Some(2_300_311));
+    assert_eq!(boss.duration_s, 10.0, "first to last hit on the boss");
+    let me = &boss.players[0];
+    assert_eq!((me.id, me.damage, me.dps), (ME, 8_000, 800.0));
+    assert_eq!((me.hits, me.critical_rate), (2, 0.5));
+    let ally = boss.players.iter().find(|p| p.id == ALLY).unwrap();
+    assert_eq!(
+        ally.damage, 200,
+        "the summon's early hit moved to its owner"
+    );
+    assert_eq!(t[1].players[0].id, ALLY);
+}

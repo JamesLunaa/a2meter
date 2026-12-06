@@ -117,7 +117,21 @@ fn rename_target_by_mob_code() {
     f.main_target_code = Some(2_400_032);
     let a = s.save(&f).unwrap();
     s.save(&fight(2_000, Some("Boss"), 10)).unwrap();
-    assert_eq!(s.rename_target(2_400_032, "Training Scarecrow").unwrap(), 1);
+    let mut add = fight(3_000, Some("Boss"), 10);
+    add.targets = serde_json::from_value(json!([{
+        "id": 5, "name": "NPC 2400032", "mob_code": 2400032, "damage": 3,
+        "duration_s": 1.0, "players": []
+    }]))
+    .unwrap();
+    let c = s.save(&add).unwrap();
+    assert_eq!(s.rename_target(2_400_032, "Training Scarecrow").unwrap(), 2);
+    let c = s.get(c).unwrap().unwrap();
+    assert_eq!(
+        c.main_target.as_deref(),
+        Some("Boss"),
+        "other main targets stay"
+    );
+    assert_eq!(c.targets[0].name, "Training Scarecrow");
     assert_eq!(
         s.get(a).unwrap().unwrap().main_target.as_deref(),
         Some("Training Scarecrow")

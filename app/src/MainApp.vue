@@ -7,6 +7,7 @@ import PlayerDetail from "./components/PlayerDetail.vue";
 import PlayerTable from "./components/PlayerTable.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
 import { resetFight, setCounting, toggleView, useNotice, useSettings, useSnapshot } from "./backend";
+import { useTargetView } from "./targets";
 import type { Encounter } from "./types";
 
 type Tab = "live" | "fights" | "deaths" | "settings";
@@ -17,9 +18,10 @@ const notice = useNotice();
 
 // Live tab: the running fight, or the last finished one when idle.
 const liveFight = computed<Encounter | null>(() => snap.value?.current ?? snap.value?.finished[0] ?? null);
+const live = useTargetView(liveFight);
 const selectedPlayer = ref<number | null>(null);
 const shownPlayer = computed(() => {
-  const players = liveFight.value?.players ?? [];
+  const players = live.players.value;
   return players.find((p) => p.id === selectedPlayer.value) ?? players.find((p) => p.is_self) ?? players[0] ?? null;
 });
 
@@ -79,11 +81,11 @@ const counting = computed(() => snap.value?.status.counting ?? true);
       <p v-if="snap?.status.state === 'error'" class="error-box">{{ snap.status.message }}</p>
       <template v-if="tab === 'live'">
         <template v-if="liveFight">
-          <FightSummary :fight="liveFight" :state="snap?.current ? 'live' : 'ended'" />
+          <FightSummary v-model:target-id="live.targetId.value" :fight="liveFight" :state="snap?.current ? 'live' : 'ended'" />
           <p v-if="!snap?.current" class="muted note">
             {{ counting ? "Showing the last fight. Your next hit starts a new one." : "Counting is paused. Press Start to count fights again." }}
           </p>
-          <PlayerTable :players="liveFight.players" :selected="shownPlayer?.id" @select="selectedPlayer = $event" />
+          <PlayerTable :players="live.players.value" :selected="shownPlayer?.id" @select="selectedPlayer = $event" />
           <PlayerDetail v-if="shownPlayer" :player="shownPlayer" class="gap" />
         </template>
         <p v-else class="muted empty">

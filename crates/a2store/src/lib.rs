@@ -202,14 +202,44 @@ impl Store {
         Ok(Some(fight))
     }
 
-    /// Renames the target of every saved fight against this NPC (mob code); returns how
-    /// many fights changed.
+    /// Renames an NPC (mob code) in every saved fight: as the main target and in the
+    /// per-target lists. Returns how many fights changed.
     pub fn rename_target(&self, mob_code: u32, name: &str) -> Result<usize> {
-        Ok(self.conn.execute(
-            "UPDATE fights SET target = ?2, data = json_set(data, '$.main_target', ?2)
-             WHERE target_code = ?1",
-            params![mob_code, name],
-        )?)
+        let tx = self.conn.unchecked_transaction()?;
+        // candidates: fights against it, or mentioning the code anywhere in their targets
+        let rows: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, data FROM fights WHERE target_code = ?1 OR instr(data, ?2) > 0",
+            )?;
+            stmt.query_map(params![mob_code, format!("\"mob_code\":{mob_code}")], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?
+        };
+        let mut changed = 0;
+        for (id, data) in rows {
+            let mut fight: EncounterSummary = serde_json::from_str(&data)?;
+            let mut hit = false;
+            if fight.main_target_code == Some(mob_code) {
+                fight.main_target = Some(name.to_owned());
+                hit = true;
+            }
+            for t in &mut fight.targets {
+                if t.mob_code == Some(mob_code) {
+                    t.name = name.to_owned();
+                    hit = true;
+                }
+            }
+            if hit {
+                tx.execute(
+                    "UPDATE fights SET target = ?2, data = ?3 WHERE id = ?1",
+                    params![id, fight.main_target, serde_json::to_string(&fight)?],
+                )?;
+                changed += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
     }
 
     /// Deletes these fights; returns how many existed.

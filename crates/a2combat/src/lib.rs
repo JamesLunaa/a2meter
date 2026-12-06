@@ -29,7 +29,10 @@ mod summary;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use a2proto::{Damage, Effects, Message, Outcome, PartyMember};
-pub use summary::{BuffTarget, DeathRecord, EncounterSummary, HealTarget, HitRecord, PlayerRow};
+pub use summary::{
+    BuffTarget, DeathRecord, EncounterSummary, HealTarget, HitRecord, PlayerRow, TargetPlayer,
+    TargetSummary,
+};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -125,7 +128,37 @@ pub(crate) struct Encounter {
     pub last_ms: i64,
     pub stats: HashMap<u32, Stats>,
     pub enemy_damage: HashMap<u32, u64>,
+    /// Damage stats per enemy, then per player (for "damage vs one target").
+    pub per_target: HashMap<u32, HashMap<u32, Stats>>,
     pub deaths: Vec<DeathRecord>,
+}
+
+impl Encounter {
+    fn vs(&mut self, target: u32, source: u32, at: i64) -> &mut Stats {
+        let s = self
+            .per_target
+            .entry(target)
+            .or_default()
+            .entry(source)
+            .or_default();
+        s.touch(at);
+        s
+    }
+}
+
+/// Counts one landed hit (shared by the fight-wide and per-target stats).
+fn count_hit(s: &mut Stats, amount: u64, hit: Option<&Damage>) {
+    s.damage += amount;
+    if let Some(d) = hit {
+        s.attempts += 1;
+        s.hits += 1;
+        s.critical += u64::from(d.is_critical());
+        s.back += u64::from(d.is_back());
+        s.perfect += u64::from(d.has(a2proto::messages::special::PERFECT));
+        s.double += u64::from(d.has(a2proto::messages::special::DOUBLE));
+        s.blocked += u64::from(d.has(a2proto::messages::special::BLOCK));
+        s.parried += u64::from(d.has(a2proto::messages::special::PARRY));
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -251,14 +284,20 @@ impl Engine {
 
     /// Replaces the user-given NPC names (mob code → name), relabeling finished fights too.
     pub fn set_npc_names(&mut self, names: HashMap<u32, String>) {
+        let label = |code: u32| {
+            names
+                .get(&code)
+                .cloned()
+                .unwrap_or_else(|| format!("NPC {code}"))
+        };
         for f in &mut self.finished {
             if let Some(code) = f.main_target_code {
-                f.main_target = Some(
-                    names
-                        .get(&code)
-                        .cloned()
-                        .unwrap_or_else(|| format!("NPC {code}")),
-                );
+                f.main_target = Some(label(code));
+            }
+            for t in &mut f.targets {
+                if let Some(code) = t.mob_code {
+                    t.name = label(code);
+                }
             }
         }
         self.npc_names = names;
@@ -430,6 +469,15 @@ impl Engine {
                     && let Some(early) = enc.stats.remove(&s.actor)
                 {
                     enc.stats.entry(owner).or_default().absorb(early);
+                }
+                if owner != s.actor
+                    && let Some(enc) = self.current.as_mut()
+                {
+                    for players in enc.per_target.values_mut() {
+                        if let Some(early) = players.remove(&s.actor) {
+                            players.entry(owner).or_default().absorb(early);
+                        }
+                    }
                 }
                 // summons act through their owner; other NPCs are never allies
                 self.allies.remove(&s.actor);
@@ -612,6 +660,10 @@ impl Engine {
                     let s = self.stats(at, d.source);
                     s.attempts += 1;
                     s.evaded += 1;
+                    let enc = self.encounter(at);
+                    let v = enc.vs(d.target, d.source, at);
+                    v.attempts += 1;
+                    v.evaded += 1;
                 }
             }
             Outcome::Hit => self.on_amount(at, d.source, d.target, d.total(), Some(d)),
@@ -675,18 +727,8 @@ impl Engine {
         self.push_hit(at, source, target, amount);
         let enc = self.encounter(at);
         *enc.enemy_damage.entry(target).or_default() += amount;
-        let s = self.stats(at, source);
-        s.damage += amount;
-        if let Some(d) = hit {
-            s.attempts += 1;
-            s.hits += 1;
-            s.critical += u64::from(d.is_critical());
-            s.back += u64::from(d.is_back());
-            s.perfect += u64::from(d.has(a2proto::messages::special::PERFECT));
-            s.double += u64::from(d.has(a2proto::messages::special::DOUBLE));
-            s.blocked += u64::from(d.has(a2proto::messages::special::BLOCK));
-            s.parried += u64::from(d.has(a2proto::messages::special::PARRY));
-        }
+        count_hit(enc.vs(target, source, at), amount, hit);
+        count_hit(self.stats(at, source), amount, hit);
     }
 
     fn damage_taken(&mut self, at: i64, source: u32, target: u32, amount: u64) {
@@ -723,6 +765,7 @@ impl Engine {
             last_ms: at,
             stats: HashMap::new(),
             enemy_damage: HashMap::new(),
+            per_target: HashMap::new(),
             deaths: Vec::new(),
         });
         if enc.id == id {
