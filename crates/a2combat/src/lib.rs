@@ -14,7 +14,9 @@
 //!   decides: HP gained (plus damage taken meanwhile) is credited as effective healing, capped
 //!   at the amount. Without any HP change the heal was all overheal.
 //! - An encounter starts at the first damage between allies and enemies and ends after an idle
-//!   timeout, or when combat ends for its main target.
+//!   timeout, or when its main target (the enemy that took the most damage) dies or leaves
+//!   combat. While the main target is still in combat (e.g. an untargetable boss phase), the
+//!   idle timeout is stretched up to `combat_hold_ms`.
 //! - Party members (from the party list, matched by name since actor ids change per zone)
 //!   are always allies and are listed in every encounter.
 //! - Summons and pets act for their owner (from the NPC spawn).
@@ -37,6 +39,8 @@ pub struct Config {
     pub heal_window_ms: i64,
     /// Hits kept per actor for "what killed them".
     pub recent_hits: usize,
+    /// Longest quiet stretch kept in one encounter while its main target is still in combat.
+    pub combat_hold_ms: i64,
 }
 
 impl Default for Config {
@@ -45,6 +49,7 @@ impl Default for Config {
             idle_timeout_ms: 10_000,
             heal_window_ms: 1_500,
             recent_hits: 5,
+            combat_hold_ms: 60_000,
         }
     }
 }
@@ -156,6 +161,8 @@ pub struct Engine {
     npc_names: HashMap<u32, String>,
     /// Effect instances currently on each actor (to spot new buffs).
     effects: HashMap<u32, HashSet<u32>>,
+    /// NPCs the game says are in combat (combat start without an end yet).
+    in_combat: HashSet<u32>,
     current: Option<Encounter>,
     finished: Vec<EncounterSummary>,
     next_id: u64,
@@ -180,6 +187,7 @@ impl Engine {
             self_name: None,
             npc_names: HashMap::new(),
             effects: HashMap::new(),
+            in_combat: HashSet::new(),
             current: None,
             finished: Vec::new(),
             next_id: 1,
@@ -296,13 +304,31 @@ impl Engine {
     /// Closes the running encounter if it has been idle long enough (call periodically when live).
     pub fn tick(&mut self, now_ms: i64) {
         self.expire_heals(now_ms);
-        if self
-            .current
-            .as_ref()
-            .is_some_and(|e| now_ms - e.last_ms > self.cfg.idle_timeout_ms)
-        {
+        let Some(enc) = self.current.as_ref() else {
+            return;
+        };
+        let quiet = now_ms - enc.last_ms;
+        let held = self
+            .main_target()
+            .is_some_and(|m| self.in_combat.contains(&m));
+        let limit = if held {
+            self.cfg.combat_hold_ms.max(self.cfg.idle_timeout_ms)
+        } else {
+            self.cfg.idle_timeout_ms
+        };
+        if quiet > limit {
             self.close();
         }
+    }
+
+    /// The enemy that took the most damage in the running encounter.
+    fn main_target(&self) -> Option<u32> {
+        self.current.as_ref().and_then(|e| {
+            e.enemy_damage
+                .iter()
+                .max_by_key(|(id, v)| (**v, std::cmp::Reverse(**id)))
+                .map(|(k, _)| *k)
+        })
     }
 
     /// Ends the running encounter now (e.g. on a reset hotkey or at the end of a replay).
@@ -324,10 +350,19 @@ impl Engine {
         self.tick(at);
         if !self.counting {
             match msg {
-                Message::Damage(_)
-                | Message::Tick(_)
-                | Message::Death(_)
-                | Message::CombatToggle(_) => return,
+                Message::Damage(_) | Message::Tick(_) => return,
+                Message::Death(d) => {
+                    self.in_combat.remove(&d.dead);
+                    return;
+                }
+                Message::CombatToggle(t) => {
+                    if t.ended {
+                        self.in_combat.remove(&t.target);
+                    } else if self.is_npc(t.target) {
+                        self.in_combat.insert(t.target);
+                    }
+                    return;
+                }
                 Message::Points(p) => {
                     if let Some(hp) = p.hp {
                         self.hp.insert(p.actor, hp);
@@ -407,6 +442,7 @@ impl Engine {
                     }
                 }
                 self.effects.remove(actor);
+                self.in_combat.remove(actor);
             }
             Message::PartyList(members) => self.on_party(members, true),
             Message::PartyMemberAdded(m) => self.on_party(std::slice::from_ref(m), false),
@@ -420,16 +456,19 @@ impl Engine {
                     self.set_name(d.killer, &d.name, false);
                 }
                 self.on_death(at, d.dead, killer);
+                self.in_combat.remove(&d.dead);
+                if self.main_target() == Some(d.dead) {
+                    self.close(); // the boss died
+                }
             }
             Message::CombatToggle(t) => {
-                let main = self.current.as_ref().and_then(|e| {
-                    e.enemy_damage
-                        .iter()
-                        .max_by_key(|(_, v)| **v)
-                        .map(|(k, _)| *k)
-                });
-                if t.ended && main == Some(t.target) {
-                    self.close();
+                if t.ended {
+                    self.in_combat.remove(&t.target);
+                    if self.main_target() == Some(t.target) {
+                        self.close();
+                    }
+                } else if self.is_npc(t.target) {
+                    self.in_combat.insert(t.target);
                 }
             }
             Message::Malformed { .. } | Message::Other { .. } => {}
@@ -460,6 +499,7 @@ impl Engine {
         self.unclaimed_rise.clear();
         self.recent_hits.clear();
         self.effects.clear();
+        self.in_combat.clear();
     }
 
     fn on_party(&mut self, members: &[PartyMember], whole_list: bool) {

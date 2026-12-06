@@ -22,6 +22,8 @@
 | Ctrl+Shift+R | end the current fight now |
 | Ctrl+Shift+P | start / pause counting fights |
 
+**How fights are split:** a fight starts with the first hit and ends when its main target (the enemy that took the most damage, usually the boss) dies or leaves combat, or after the fight timeout without combat. Switching to adds keeps the same fight (their damage counts too, the label stays on the boss). While the boss is still in combat, e.g. an untargetable phase, the fight is kept open for up to 60 s of quiet. Your deaths are listed with who killed you and the last hits; the fight continues while your party fights. Leaving the zone ends the fight.
+
 **Start / Pause:** ⏸ Pause (window header, overlay bar or Ctrl+Shift+P) ends the running fight and stops counting; ▶ Start resumes. While paused the meter keeps reading the game quietly, so names, your party and NPCs are still right when you start again (e.g. just before a boss). Settings can start the app paused.
 
 Hotkeys, overlay opacity and size, fight timeout and "start in overlay mode" are in Settings.

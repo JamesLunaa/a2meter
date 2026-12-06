@@ -233,7 +233,7 @@ fn deaths_with_killer_and_last_hits() {
         vec![40, 60]
     );
     assert_eq!(row(&s, "Me").deaths, 1);
-    // enemy deaths are not tracked
+    // enemy deaths are not listed; the main target dying ends the fight
     e.handle(
         500,
         &Message::Death(Death {
@@ -243,7 +243,8 @@ fn deaths_with_killer_and_last_hits() {
             name: String::new(),
         }),
     );
-    assert_eq!(e.current().unwrap().deaths.len(), 1);
+    assert!(e.current().is_none());
+    assert_eq!(e.finished()[0].deaths.len(), 1);
 }
 
 #[test]
@@ -576,4 +577,144 @@ fn paused_counting_ignores_combat_but_follows_names() {
     assert_eq!(s[1].main_target.as_deref(), Some("NPC 2300311"));
     assert!(row(&s[1], "Ally").in_party);
     assert_eq!(s[1].total_damage, 70);
+}
+
+// ---- edge cases ----
+
+const BOSS: u32 = 300;
+const ADD: u32 = 301;
+
+fn toggle(target: u32, ended: bool) -> Message {
+    Message::CombatToggle(CombatToggle {
+        target,
+        ended,
+        enrage_at_ms: None,
+    })
+}
+
+fn death(dead: u32, killer: u32) -> Message {
+    Message::Death(Death {
+        dead,
+        killer,
+        server_id: 0,
+        name: String::new(),
+    })
+}
+
+fn boss_fight() -> Engine {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    player(&mut e, ALLY, "Ally");
+    e.handle(0, &spawn(BOSS, 2_300_311, None));
+    e.handle(0, &spawn(ADD, 2_300_306, None));
+    e.handle(0, &toggle(BOSS, false));
+    e
+}
+
+#[test]
+fn switching_to_an_add_keeps_one_fight_labeled_by_the_boss() {
+    let mut e = boss_fight();
+    e.handle(1_000, &dmg(ME, BOSS, 5_000));
+    e.handle(2_000, &dmg(ME, ADD, 800)); // swap to the add
+    e.handle(3_000, &dmg(ALLY, ADD, 700));
+    e.handle(4_000, &death(ADD, ME)); // the add dies: the fight goes on
+    e.handle(4_000, &toggle(ADD, true));
+    e.handle(5_000, &dmg(ME, BOSS, 5_000));
+    let s = finish(e);
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0].main_target.as_deref(), Some("NPC 2300311"));
+    assert_eq!(s[0].total_damage, 11_500);
+}
+
+#[test]
+fn the_boss_dying_ends_the_fight() {
+    let mut e = boss_fight();
+    e.handle(1_000, &dmg(ME, BOSS, 5_000));
+    e.handle(2_000, &death(BOSS, ME));
+    assert!(e.current().is_none());
+    e.handle(3_000, &dmg(ME, ADD, 10)); // next pull
+    assert_eq!(finish(e).len(), 2);
+}
+
+#[test]
+fn a_quiet_boss_phase_does_not_split_the_fight() {
+    let mut e = boss_fight();
+    e.handle(1_000, &dmg(ME, BOSS, 5_000));
+    e.tick(30_000); // 29 s untargetable phase, boss still in combat
+    assert!(e.current().is_some());
+    e.handle(31_000, &dmg(ME, BOSS, 5_000));
+    e.handle(32_000, &toggle(BOSS, true)); // combat over
+    let s = finish(e);
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0].duration_s, 30.0, "first to last hit");
+}
+
+#[test]
+fn a_boss_that_left_combat_does_not_hold_the_fight() {
+    let mut e = boss_fight();
+    e.handle(1_000, &dmg(ME, BOSS, 5_000));
+    e.handle(1_500, &toggle(ADD, true)); // not the main target: nothing happens
+    assert!(e.current().is_some());
+    e.handle(2_000, &toggle(BOSS, true)); // reset / leash
+    assert!(e.current().is_none());
+}
+
+#[test]
+fn hold_is_capped() {
+    let mut e = boss_fight();
+    e.handle(1_000, &dmg(ME, BOSS, 5_000));
+    e.tick(62_000); // past the 60 s hold
+    assert!(e.current().is_none());
+}
+
+#[test]
+fn dying_mid_fight_is_recorded_and_the_fight_goes_on() {
+    let mut e = boss_fight();
+    e.handle(1_000, &dmg(ME, BOSS, 5_000));
+    e.handle(2_000, &hp(ME, 20_000));
+    e.handle(3_000, &dmg(BOSS, ME, 20_000));
+    e.handle(3_000, &hp(ME, 0));
+    e.handle(3_100, &death(ME, BOSS));
+    e.handle(5_000, &dmg(ALLY, BOSS, 3_000)); // the party keeps fighting
+    e.handle(9_000, &hp(ME, 15_000)); // resurrected
+    e.handle(10_000, &dmg(ME, BOSS, 1_000));
+    e.handle(11_000, &dmg(BOSS, ME, 15_000));
+    e.handle(11_000, &hp(ME, 0)); // dead again, later: a second death
+    let s = finish(e);
+    assert_eq!(s.len(), 1);
+    let me = row(&s[0], "Me");
+    assert_eq!((me.deaths, me.damage, me.damage_taken), (2, 6_000, 35_000));
+    assert_eq!(s[0].deaths.len(), 2);
+    assert_eq!(s[0].deaths[0].killer_name.as_deref(), Some("NPC 2300311"));
+}
+
+#[test]
+fn a_wipe_ends_the_fight_after_the_timeout() {
+    let mut e = boss_fight();
+    e.handle(1_000, &dmg(ME, BOSS, 5_000));
+    e.handle(1_500, &dmg(ALLY, BOSS, 5_000));
+    e.handle(2_000, &hp(ME, 0));
+    e.handle(2_000, &hp(ALLY, 0));
+    e.handle(2_500, &toggle(BOSS, true)); // the boss resets after the wipe
+    e.tick(20_000);
+    let s = finish(e);
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0].deaths.len(), 2);
+}
+
+#[test]
+fn leaving_the_zone_mid_fight_ends_it() {
+    let mut e = boss_fight();
+    e.handle(1_000, &dmg(ME, BOSS, 5_000));
+    e.handle(
+        2_000,
+        &Message::OwnIdentity(Identity {
+            actor: 999,
+            nickname: "Me".into(),
+            server_id: None,
+            class_id: None,
+        }),
+    );
+    assert!(e.current().is_none());
+    assert_eq!(e.finished()[0].total_damage, 5_000);
 }
