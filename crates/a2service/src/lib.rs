@@ -87,7 +87,22 @@ impl Service {
         let worker_shared = shared.clone();
         let thread = std::thread::Builder::new()
             .name("a2meter-capture".into())
-            .spawn(move || Worker::new(worker_shared, rx, &opts).run(opts.source))
+            .spawn(move || {
+                let worker = Worker::new(worker_shared.clone(), rx, &opts);
+                let run = std::panic::AssertUnwindSafe(|| worker.run(opts.source));
+                if let Err(panic) = std::panic::catch_unwind(run) {
+                    // keep the failure visible to the front end instead of a silent stall
+                    let what = panic
+                        .downcast_ref::<&str>()
+                        .map(|s| s.to_string())
+                        .or_else(|| panic.downcast_ref::<String>().cloned())
+                        .unwrap_or_default();
+                    let mut s = worker_shared.lock().unwrap_or_else(|e| e.into_inner());
+                    s.seq += 1;
+                    s.status.state = State::Error;
+                    s.status.message = format!("internal error: {what}");
+                }
+            })
             .expect("spawn capture thread");
         Self {
             shared,

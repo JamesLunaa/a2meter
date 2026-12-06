@@ -11,7 +11,7 @@ mod settings;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use a2service::{Options, Service, Snapshot, Source};
 use serde::Serialize;
@@ -285,9 +285,11 @@ fn main() {
                 });
             }
 
-            // push snapshots to both windows
+            // push snapshots to both windows: on change, and every 2 s for windows that
+            // loaded late
             std::thread::spawn(move || {
                 let mut last = 0;
+                let mut sent = Instant::now();
                 loop {
                     std::thread::sleep(Duration::from_millis(250));
                     let Some(state) = handle.try_state::<AppState>() else {
@@ -297,8 +299,9 @@ fn main() {
                         Ok(s) => s.snapshot(),
                         Err(_) => continue,
                     };
-                    if snap.seq != last {
+                    if snap.seq != last || sent.elapsed() >= Duration::from_secs(2) {
                         last = snap.seq;
+                        sent = Instant::now();
                         let _ = handle.emit("snapshot", &snap);
                     }
                 }

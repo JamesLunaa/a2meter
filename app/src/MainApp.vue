@@ -64,6 +64,7 @@ const statusClass = computed(() => snap.value?.status.state ?? "starting");
     </header>
 
     <main>
+      <p v-if="snap?.status.state === 'error'" class="error-box">{{ snap.status.message }}</p>
       <template v-if="tab === 'live'">
         <template v-if="liveFight">
           <FightSummary :fight="liveFight" />
@@ -143,6 +144,15 @@ nav {
 }
 .status.error {
   color: var(--bad);
+}
+.error-box {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--bad);
+  border-radius: var(--radius);
+  color: var(--bad);
+  white-space: pre-wrap;
+  user-select: text;
 }
 main {
   flex: 1;
