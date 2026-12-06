@@ -150,11 +150,20 @@ fn with_history<T>(
 }
 
 /// `recordings` next to the exe when writable (portable use), else in the app data folder.
+/// The folder itself is only created once something is recorded.
 fn recordings_dir(app: &AppHandle) -> PathBuf {
     let beside_exe = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(|d| d.join("recordings")));
-    if let Some(dir) = beside_exe.filter(|d| std::fs::create_dir_all(d).is_ok()) {
+    let writable = |d: &PathBuf| {
+        let existed = d.exists();
+        let ok = std::fs::create_dir_all(d).is_ok();
+        if ok && !existed {
+            let _ = std::fs::remove_dir(d); // only probing
+        }
+        ok
+    };
+    if let Some(dir) = beside_exe.filter(writable) {
         return dir;
     }
     app.path()

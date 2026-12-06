@@ -31,12 +31,12 @@ Hotkeys, overlay opacity and size, fight timeout and "start in overlay mode" are
 It only reads traffic (receive-only, filtered to the game servers) and never connects anywhere.
 
 ## Recordings
-With "Save raw game traffic" on (Settings; on by default), each session is recorded in the `recordings` folder next to the exe:
+Recording is **off by default**. With "Save raw game traffic" turned on in Settings (or `a2meter-cli --record`), each session is recorded in the `recordings` folder next to the exe:
 - `a2meter_<date>_<time>.pcap`: the raw game traffic, for checking numbers later (`a2meter-cli replay <file>`)
 
-The console version also writes `a2meter_<date>_<time>.encounters.json` (what it computed) when you stop it with Ctrl+C.
+With `--record`, the console version also writes `a2meter_<date>_<time>.encounters.json` (what it computed) when you stop it with Ctrl+C.
 
-Recordings can grow large and contain your session's traffic, which may include login tokens: delete old ones, and **don't attach them to public issues**. Turn recording off in Settings if you don't need it.
+Recordings can grow large and contain your session's traffic, which may include login tokens: delete old ones, and **don't attach them to public issues**. Turn recording off again when you're done checking.
 
 ## If something's wrong
 - **"Npcap is not installed"**: install Npcap (step 1).

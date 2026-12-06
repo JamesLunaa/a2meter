@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.1] - 2026-12-06
+
+### Changed
+- Saving raw game traffic is now off by default (Settings → Capture, or `a2meter-cli --record`). Recordings grow large and may contain session tokens. Existing settings are kept.
+- The app no longer creates an empty `recordings` folder when recording is off.
+
 ## [0.1.0] - 2026-12-06
 
 First public release. Windows only, global (WW) servers.

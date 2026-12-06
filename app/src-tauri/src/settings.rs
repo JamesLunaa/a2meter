@@ -28,6 +28,7 @@ impl Default for Hotkeys {
 #[serde(default)]
 pub struct Settings {
     pub idle_timeout_s: i64,
+    /// Save raw game traffic to `recordings/` (off by default: large, may hold session tokens).
     pub record: bool,
     pub device: Option<String>,
     pub overlay_opacity: f64,
@@ -45,7 +46,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             idle_timeout_s: 10,
-            record: true,
+            record: false,
             device: None,
             overlay_opacity: 0.85,
             overlay_scale: 1.0,
@@ -112,7 +113,7 @@ mod tests {
         assert_eq!(s.idle_timeout_s, 120);
         assert_eq!(s.hotkeys.reset, "Alt+F9");
         assert_eq!(s.hotkeys.toggle_view, "Ctrl+Shift+M");
-        assert!(s.record);
+        assert!(!s.record, "recording is opt-in");
     }
 
     #[test]
@@ -132,7 +133,7 @@ mod tests {
         let mut other = loaded.clone();
         other.overlay_opacity = 0.5;
         assert!(!loaded.capture_changed(&other));
-        other.record = false;
+        other.record = true;
         assert!(loaded.capture_changed(&other));
     }
 
