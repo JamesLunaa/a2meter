@@ -749,3 +749,23 @@ fn damage_is_also_split_per_target() {
     );
     assert_eq!(t[1].players[0].id, ALLY);
 }
+
+#[test]
+fn hits_after_the_boss_died_do_not_start_a_new_fight() {
+    let mut e = boss_fight();
+    e.handle(1_000, &dmg(ME, BOSS, 5_000));
+    e.handle(2_000, &death(BOSS, 0));
+    e.handle(2_200, &dmg(ALLY, BOSS, 3_672)); // in flight
+    assert!(e.current().is_none());
+    e.handle(3_000, &spawn(BOSS, 2_300_311, None)); // same id spawned again: counts
+    e.handle(3_100, &dmg(ME, BOSS, 10));
+    assert_eq!(finish(e).len(), 2);
+}
+
+#[test]
+fn a_fight_where_nothing_was_dealt_is_not_kept() {
+    let mut e = boss_fight();
+    e.handle(1_000, &dmg(BOSS, ALLY, 1_415)); // one stray hit taken, nothing else
+    e.handle(1_000, &hp(ALLY, 5_000));
+    assert!(finish(e).is_empty());
+}

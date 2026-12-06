@@ -3,6 +3,7 @@ name: ci
 on:
   push:
     branches: [master, dev]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -75,3 +76,28 @@ jobs:
           path: |
             target/release/a2meter.exe
             target/release/a2meter-cli.exe
+
+  # A version tag (v1.2.3) publishes a GitHub Release with the exes built above, their
+  # checksums, and that version's section of CHANGELOG.md as the notes.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [rust-linux, python, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: a2meter-windows
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd dist && sha256sum a2meter.exe a2meter-cli.exe > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          awk -v v="[${TAG#v}]" '/^## /{p = index($0, v) > 0; next} p' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "no CHANGELOG.md section for $TAG"; exit 1; }
+          gh release create "$TAG" dist/a2meter.exe dist/a2meter-cli.exe dist/SHA256SUMS.txt \
+            --title "a2meter $TAG" --notes-file notes.md --verify-tag

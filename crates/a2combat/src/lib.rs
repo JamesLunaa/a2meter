@@ -196,6 +196,8 @@ pub struct Engine {
     effects: HashMap<u32, HashSet<u32>>,
     /// NPCs the game says are in combat (combat start without an end yet).
     in_combat: HashSet<u32>,
+    /// NPCs that died (hits landing after the death message are ignored).
+    dead_npcs: HashSet<u32>,
     current: Option<Encounter>,
     finished: Vec<EncounterSummary>,
     next_id: u64,
@@ -221,6 +223,7 @@ impl Engine {
             npc_names: HashMap::new(),
             effects: HashMap::new(),
             in_combat: HashSet::new(),
+            dead_npcs: HashSet::new(),
             current: None,
             finished: Vec::new(),
             next_id: 1,
@@ -376,8 +379,10 @@ impl Engine {
         if let Some(now) = now {
             self.expire_heals(now + self.cfg.heal_window_ms + 1);
         }
+        // a fight where nobody dealt damage and nobody died (e.g. a stray hit taken, or
+        // healing after a fight) isn't kept
         if let Some(enc) = self.current.take()
-            && !enc.stats.is_empty()
+            && (enc.stats.values().any(|s| s.damage > 0) || !enc.deaths.is_empty())
         {
             let s = summary::build(self, &enc, true);
             self.finished.push(s);
@@ -462,6 +467,7 @@ impl Engine {
                     ..Actor::default()
                 };
                 self.hp.insert(s.actor, s.hp as i64);
+                self.dead_npcs.remove(&s.actor);
                 // a summon can act before its spawn arrives: move what it did to its owner
                 let owner = self.owner_of(s.actor);
                 if owner != s.actor
@@ -505,6 +511,9 @@ impl Engine {
                 }
                 self.on_death(at, d.dead, killer);
                 self.in_combat.remove(&d.dead);
+                if self.is_npc(d.dead) {
+                    self.dead_npcs.insert(d.dead);
+                }
                 if self.main_target() == Some(d.dead) {
                     self.close(); // the boss died
                 }
@@ -548,6 +557,7 @@ impl Engine {
         self.recent_hits.clear();
         self.effects.clear();
         self.in_combat.clear();
+        self.dead_npcs.clear();
     }
 
     fn on_party(&mut self, members: &[PartyMember], whole_list: bool) {
@@ -675,8 +685,9 @@ impl Engine {
         match (self.is_npc(source), self.is_npc(target)) {
             (true, true) => return, // NPCs among themselves (and their self-heals)
             (false, true) => {
-                // a player (or a summon, already credited to its owner) hitting an NPC
-                if !self.enemies.contains(&source) {
+                // a player (or a summon, already credited to its owner) hitting an NPC; hits
+                // arriving after its death message (in flight) don't start a new fight
+                if !self.enemies.contains(&source) && !self.dead_npcs.contains(&target) {
                     self.allies.insert(source);
                     self.damage_dealt(at, source, target, amount, hit);
                 }

@@ -1,0 +1,29 @@
+# Changelog
+
+## [0.1.0] - 2026-12-06
+
+First public release. Windows only, global (WW) servers.
+
+### Added
+- Live meter: DPS, total damage and fight time; party ranking with damage share.
+- Hit rates: critical, back attack, perfect, double damage, block, parry, evade.
+- Effective healing and HPS (overheal shown separately), who healed whom.
+- Buffs given to other party members.
+- Deaths with the killer and the last hits taken.
+- "Damage vs" picker: a fight against just the boss or any single enemy.
+- Fight history saved locally (SQLite): filter, delete, compare two fights.
+- Party from the game's party list; summon and pet damage credited to their owner.
+- NPC labels by mob code, nameable once from the fight header.
+- Overlay: transparent, always on top, click-through, adjustable opacity; hotkey to switch to the full window.
+- Start / Pause counting (button, overlay, Ctrl+Shift+P), optional start paused.
+- Optional raw traffic recording for checking numbers, and a console version (`a2meter-cli.exe`).
+
+### Verification status
+- Solo (training dummy): total damage, crits, perfects, double damage, multi-hits and self-healing match a reference meter exactly.
+- Party dungeon runs: fights, party, summons, deaths and buffs given were checked on recordings, and damage on each boss adds up to the boss's HP. **Per-player party numbers have not yet been compared side by side with a reference meter.**
+- Not yet checked on real data: back attack, block, parry and evade rates; PvP.
+
+### Known limitations
+- The game doesn't send NPC names: targets show as "NPC <code>" until you name them.
+- The exes aren't code-signed, so SmartScreen may warn on first start.
+- Npcap must be installed separately.
