@@ -22,7 +22,7 @@ A passive combat meter for **Aion 2** (global servers) on Windows. It reads the 
 
 - **Passive only.** It captures packets with Npcap, filtered to the game's own server connections, and only reads them. It never reads or writes game memory, injects anything, or sends, changes or replays packets.
 - **No network access.** No uploads, telemetry, rankings, character lookup or update checks. The app makes no connections at all.
-- **Your data stays local:** settings and NPC names in `%APPDATA%\io.github.jameslunaa.a2meter`, fight history in `history.sqlite` there, and (if enabled) raw recordings in `recordings\` next to the exe.
+- **Your data stays local:** settings and NPC names in `%APPDATA%\io.github.jameslunaa.a2meter`, fight history in `history.sqlite` there, and (only if you turn it on) raw recordings in `recordings\` next to the exe.
 - Raw recordings contain your game session's traffic, which may include login tokens. Don't post them publicly.
 
 ## Install
@@ -32,7 +32,7 @@ A passive combat meter for **Aion 2** (global servers) on Windows. It reads the 
    - `a2meter.exe`: the app (overlay + window)
    - `a2meter-cli.exe` (optional): a console version, handy for troubleshooting
 3. Optional: check the download against `SHA256SUMS.txt` from the same release. In PowerShell: `Get-FileHash .\a2meter.exe` and compare the hash.
-4. Put the exe in its own folder (e.g. `C:\a2meter\`; it creates a `recordings` folder next to itself) and run it. The exes aren't code-signed, so Windows SmartScreen may warn: *More info → Run anyway*.
+4. Put the exe in its own folder (e.g. `C:\a2meter\`) and run it. The exes aren't code-signed, so Windows SmartScreen may warn: *More info → Run anyway*.
 
 Releases are built by GitHub Actions from the tagged source ([release workflow](.github/workflows/ci.yml)); what changed is in the [changelog](CHANGELOG.md). Development builds of every commit are under [Actions](https://github.com/JamesLunaa/a2meter/actions) (artifact `a2meter-windows`, needs a GitHub login).
 

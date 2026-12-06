@@ -8,7 +8,7 @@ export const inTauri = "__TAURI_INTERNALS__" in window;
 
 const defaultSettings: Settings = {
   idle_timeout_s: 10,
-  record: true,
+  record: false,
   device: null,
   overlay_opacity: 0.85,
   overlay_scale: 1,

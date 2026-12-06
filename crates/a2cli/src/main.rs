@@ -1,6 +1,6 @@
 //! a2meter-cli: headless meter.
-//! - `live`: capture and show fights, recording raw game traffic for checking (default when
-//!   started without arguments, e.g. by double-click).
+//! - `live`: capture and show fights, optionally recording raw game traffic for checking
+//!   (default when started without arguments, e.g. by double-click).
 //! - `replay`: run a recording through the meter.
 
 mod live;
@@ -14,15 +14,17 @@ use a2combat::{Config, Engine};
 
 const USAGE: &str = "\
 usage:
-  a2meter-cli [live] [--no-record] [--out DIR] [--device NAME] [--filter BPF] [--timeout SECS] [--interval SECS]
+  a2meter-cli [live] [--record] [--out DIR] [--device NAME] [--filter BPF] [--timeout SECS] [--interval SECS]
   a2meter-cli replay <capture.pcap|pcapng> [--json] [--timeout SECS] [--flows]
   a2meter-cli devices
 
 live (default):
   Waits for AION2.exe, captures its traffic (receive-only) and shows the running fight.
-  Ctrl+C stops and prints every fight. Raw game traffic is recorded to DIR (default:
-  'recordings' next to this program) with a results .json, so mismatches can be checked.
-  --no-record     don't write the recording
+  Ctrl+C stops and prints every fight.
+  --record        save the raw game traffic to 'recordings' next to this program, with a
+                  results .json, so numbers can be checked later (may contain session
+                  tokens: don't share it publicly)
+  --out DIR       record to DIR instead (implies --record)
   --device NAME   capture device name or part of its description (see `devices`)
   --filter BPF    capture filter instead of following the game process
   --interval SECS screen refresh (default 1)
@@ -82,7 +84,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
 
 fn run_live(mut it: impl Iterator<Item = String>) -> Result<(), String> {
     let mut a = live::LiveArgs {
-        record: true,
+        record: false,
         out_dir: None,
         device: None,
         filter: None,
@@ -91,8 +93,12 @@ fn run_live(mut it: impl Iterator<Item = String>) -> Result<(), String> {
     };
     while let Some(arg) = it.next() {
         match arg.as_str() {
-            "--no-record" => a.record = false,
-            "--out" => a.out_dir = Some(value::<PathBuf>(&mut it, "--out")?),
+            "--record" => a.record = true,
+            "--no-record" => a.record = false, // the default; kept for old shortcuts
+            "--out" => {
+                a.out_dir = Some(value::<PathBuf>(&mut it, "--out")?);
+                a.record = true;
+            }
             "--device" => a.device = Some(value(&mut it, "--device")?),
             "--filter" => a.filter = Some(value(&mut it, "--filter")?),
             "--timeout" => a.timeout_s = value(&mut it, "--timeout")?,
