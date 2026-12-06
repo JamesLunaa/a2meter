@@ -1,0 +1,19 @@
+[package]
+name = "a2capture"
+description = "Packet capture side: TCP reassembly, game flow detection, pcap/pcapng replay (live capture in M3)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+a2proto = { path = "../a2proto" }
+pcap = { workspace = true }
+etherparse = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
+[dev-dependencies]
+a2combat = { path = "../a2combat" }
+lz4_flex = { workspace = true }

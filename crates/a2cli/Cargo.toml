@@ -1,0 +1,20 @@
+[package]
+name = "a2cli"
+description = "a2meter command line: live capture with recording, and replay of recordings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "a2meter-cli"
+path = "src/main.rs"
+
+[dependencies]
+a2capture = { path = "../a2capture" }
+a2combat = { path = "../a2combat" }
+serde_json = { workspace = true }
+ctrlc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }

@@ -1,5 +1,7 @@
 # Capturing Aion 2 traffic on Windows
 
+> **Mostly superseded:** `a2meter-cli.exe` records game traffic automatically. See [USING.md](USING.md). This manual Wireshark guide is only needed for traffic a2meter doesn't capture.
+
 These captures are what we use to work out the protocol. Everything stays on your PC. Captures may contain session tokens, so never share or commit them (`captures/` is gitignored).
 
 ## 1. One-time setup
@@ -65,7 +67,7 @@ Keep these files next to each capture, with the same base name:
 |---|---|
 | `<name>.pcapng` | the capture |
 | `<name>.markers.txt` | written by `marker.py` |
-| `<name>.notes.txt` | your notes: what you did, damage numbers, server IPs, NotMeter totals |
+| `<name>.notes.txt` | your notes: what you did, damage numbers, server IPs, reference meter totals |
 | `<name>.mp4` (optional) | screen recording (Win+Alt+R with Xbox Game Bar), useful for reading damage numbers later |
 
 ## 5. Routine for every capture
@@ -79,7 +81,7 @@ Keep these files next to each capture, with the same base name:
 3. Start the Wireshark capture (blue shark-fin button).
 4. Play the scenario and press **F8** at the moments described below. To label the next marker, Alt+Tab to the marker console, type the label and press Enter, then press F8 when it happens. Unlabeled markers are fine. Just keep their order in your notes.
 5. Stop Wireshark (red square), then Ctrl+C in the marker console.
-6. If NotMeter was running, screenshot its result. Its totals are our reference.
+6. If a reference meter was running, screenshot its result.
 7. Copy everything to the Arch laptop into `a2meter/captures/`.
 
 If F8 is bound in the game, use another key with `--key F9` or `--key ctrl+F8`.
@@ -96,12 +98,12 @@ Start the capture **before launching the game**, then log in, pick a character a
 - This is the most important capture. `find` searches it for those exact numbers.
 
 ### 2. Scarecrow, normal rotation (about 1 minute) — `scarecrow-rotation`
-F8 at the start and at the end. Write down the total damage if the game or NotMeter shows it.
+F8 at the start and at the end. Write down the total damage if the game or a reference meter shows it.
 
 ### 3. Party dungeon with a healer — `dungeon-<name>`
 - F8 with labels at each boss pull and each boss kill, for example `boss1 pull` and `boss1 dead`.
 - In the notes, list the party members' names and classes, and who the healer is.
-- Screenshot NotMeter after each boss.
+- Screenshot the reference meter after each boss, if you use one.
 
 ### 4. A fight where someone dies — `death`
 Press F8 as close to the death as you can. Note who died and what killed them.
@@ -120,6 +122,6 @@ markers / damage:
   1: 1234
   2: 1301 crit
   ...
-notmeter total: ...
+reference total: ...
 anything odd: ...
 ```

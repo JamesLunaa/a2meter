@@ -1,0 +1,333 @@
+use a2combat::{Config, EncounterSummary, Engine, PlayerRow};
+use a2proto::messages::special;
+use a2proto::{CombatToggle, Damage, Death, Identity, Message, Points, Tick};
+
+const ME: u32 = 1;
+const ALLY: u32 = 2;
+const HEALER: u32 = 3;
+const MOB: u32 = 100;
+
+fn hit(
+    source: u32,
+    target: u32,
+    amount: Option<u64>,
+    hit_type: u8,
+    position: u8,
+    special: u16,
+) -> Message {
+    Message::Damage(Damage {
+        target,
+        source,
+        mask: 0,
+        skill_code: 0,
+        action_uid: 0,
+        hit_type,
+        special,
+        position,
+        restoration_hp: 0,
+        skill_effect_id: 0,
+        sequence: 0,
+        amount,
+        additional_hits: Vec::new(),
+        loop_value: 0,
+        drain_heal: 0,
+        regen_heal: 0,
+    })
+}
+
+fn dmg(source: u32, target: u32, amount: u64) -> Message {
+    hit(source, target, Some(amount), 0, 0, 0)
+}
+
+fn hp(actor: u32, hp: i64) -> Message {
+    Message::Points(Points {
+        actor,
+        hp: Some(hp),
+        ..Points::default()
+    })
+}
+
+fn me(engine: &mut Engine) {
+    engine.handle(
+        0,
+        &Message::OwnIdentity(Identity {
+            actor: ME,
+            nickname: "Me".into(),
+            server_id: None,
+            class_id: None,
+        }),
+    );
+}
+
+fn player(engine: &mut Engine, id: u32, name: &str) {
+    engine.handle(
+        0,
+        &Message::OtherIdentity(Identity {
+            actor: id,
+            nickname: name.into(),
+            server_id: None,
+            class_id: None,
+        }),
+    );
+}
+
+fn row<'a>(s: &'a EncounterSummary, name: &str) -> &'a PlayerRow {
+    s.players
+        .iter()
+        .find(|p| p.name == name)
+        .unwrap_or_else(|| panic!("no row {name}: {:?}", s.players))
+}
+
+fn finish(mut engine: Engine) -> Vec<EncounterSummary> {
+    engine.close();
+    engine.finished().to_vec()
+}
+
+#[test]
+fn damage_share_and_hit_rates() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    player(&mut e, ALLY, "Ally");
+    e.handle(1_000, &hit(ME, MOB, Some(1_000), 3, 0, 0)); // crit
+    e.handle(2_000, &hit(ALLY, MOB, Some(500), 0, 1, special::PERFECT)); // back + perfect
+    e.handle(3_000, &hit(ME, MOB, None, 1, 0, 0)); // evaded
+    e.handle(5_000, &hit(ME, MOB, Some(0), 0, 0, special::BLOCK)); // blocked, no damage
+    let s = &finish(e)[0];
+
+    assert_eq!(s.total_damage, 1_500);
+    assert_eq!(s.duration_s, 4.0);
+    assert_eq!(s.main_target.as_deref(), Some("#100"));
+    let m = row(s, "Me");
+    assert!(m.is_self);
+    assert_eq!((m.damage, m.hits, m.attempts), (1_000, 2, 3));
+    assert!((m.share - 2.0 / 3.0).abs() < 1e-9);
+    assert_eq!(m.dps, 250.0);
+    assert_eq!((m.critical_rate, m.evade_rate), (0.5, 1.0 / 3.0));
+    assert!((m.block_rate - 1.0 / 3.0).abs() < 1e-9);
+    let a = row(s, "Ally");
+    assert_eq!((a.back_rate, a.perfect_rate), (1.0, 1.0));
+    assert_eq!(s.players[0].name, "Me"); // sorted by damage
+}
+
+#[test]
+fn idle_timeout_splits_encounters() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &dmg(ME, MOB, 10));
+    e.handle(5_000, &dmg(ME, MOB, 10));
+    e.handle(30_000, &dmg(ME, 101, 7));
+    assert_eq!(e.finished().len(), 1);
+    assert_eq!(e.current().unwrap().total_damage, 7);
+    let all = finish(e);
+    assert_eq!(all.len(), 2);
+    assert_eq!((all[0].total_damage, all[0].duration_s), (20, 5.0));
+    assert!(all[0].finished);
+}
+
+#[test]
+fn effective_healing_from_hp_changes() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &hp(ME, 1_000));
+    e.handle(100, &dmg(ME, MOB, 50)); // start combat, MOB is an enemy
+    e.handle(200, &dmg(MOB, ME, 300));
+    e.handle(300, &hp(ME, 700));
+    e.handle(400, &dmg(HEALER, ME, 500)); // unknown source → heal candidate
+    e.handle(500, &hp(ME, 1_000)); // +300 → 300 effective, 200 overheal
+    let s = e.current().unwrap();
+    let h = row(&s, "#3");
+    assert_eq!((h.heal_raw, h.heal_effective, h.overheal), (500, 300, 200));
+    assert_eq!(h.heals_given[0].name, "Me");
+    assert_eq!(h.heals_given[0].effective, 300);
+    assert_eq!(row(&s, "Me").damage_taken, 300);
+}
+
+#[test]
+fn heal_with_damage_in_between_and_hp_first() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &dmg(ME, MOB, 1));
+    e.handle(0, &hp(ME, 500));
+    // healer heals 400 while the mob hits for 200: HP 500 → 700, effective 400
+    e.handle(100, &dmg(HEALER, ME, 400));
+    e.handle(150, &dmg(MOB, ME, 200));
+    e.handle(200, &hp(ME, 700));
+    // HP update arrives before the heal event
+    e.handle(1_000, &hp(ME, 800));
+    e.handle(1_100, &dmg(HEALER, ME, 150));
+    let s = e.current().unwrap();
+    let h = row(&s, "#3");
+    assert_eq!((h.heal_raw, h.heal_effective), (550, 500));
+}
+
+#[test]
+fn heal_on_full_hp_is_overheal() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &dmg(ME, MOB, 1));
+    e.handle(0, &hp(ME, 1_000));
+    e.handle(100, &dmg(HEALER, ME, 200)); // unknown source → candidate
+    e.handle(150, &hp(ME, 1_100)); // +100: 100 effective, and the healer becomes an ally
+    e.handle(200, &dmg(HEALER, ME, 300)); // no HP update follows
+    e.handle(5_000, &dmg(ME, MOB, 1)); // time passes, candidate expires
+    let s = e.current().unwrap();
+    let h = row(&s, "#3");
+    assert_eq!((h.heal_raw, h.heal_effective), (500, 100));
+}
+
+#[test]
+fn unknown_source_lowering_hp_is_an_enemy() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &dmg(ME, MOB, 1));
+    e.handle(0, &hp(ME, 1_000));
+    e.handle(100, &dmg(200, ME, 150)); // add from another mob nobody hit yet
+    e.handle(200, &hp(ME, 850));
+    let s = e.current().unwrap();
+    assert_eq!(row(&s, "Me").damage_taken, 150);
+    assert!(s.players.iter().all(|p| p.id != 200));
+}
+
+#[test]
+fn deaths_with_killer_and_last_hits() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &dmg(ME, MOB, 1));
+    e.handle(100, &dmg(MOB, ME, 40));
+    e.handle(200, &dmg(MOB, ME, 60));
+    e.handle(300, &hp(ME, 0));
+    e.handle(
+        400,
+        &Message::Death(Death {
+            dead: ME,
+            killer: MOB,
+            server_id: 1,
+            name: "Big Boss".into(),
+        }),
+    );
+    let s = e.current().unwrap();
+    assert_eq!(s.deaths.len(), 1);
+    let d = &s.deaths[0];
+    assert_eq!(
+        (d.name.as_str(), d.killer, d.killer_name.as_deref()),
+        ("Me", Some(MOB), Some("Big Boss"))
+    );
+    assert_eq!(
+        d.last_hits.iter().map(|h| h.amount).collect::<Vec<_>>(),
+        vec![40, 60]
+    );
+    assert_eq!(row(&s, "Me").deaths, 1);
+    // enemy deaths are not tracked
+    e.handle(
+        500,
+        &Message::Death(Death {
+            dead: MOB,
+            killer: ME,
+            server_id: 1,
+            name: String::new(),
+        }),
+    );
+    assert_eq!(e.current().unwrap().deaths.len(), 1);
+}
+
+#[test]
+fn ticks_and_summons() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    let tick = |source, target, mode, amount, real| {
+        Message::Tick(Tick {
+            target,
+            source,
+            mode,
+            switch_value: 0,
+            effect_id: 1,
+            remaining: None,
+            amount,
+            skill_code: None,
+            real_source: real,
+            reflection_skill: None,
+        })
+    };
+    e.handle(0, &dmg(ME, MOB, 100));
+    e.handle(100, &tick(ME, MOB, 0x02, Some(25), None));
+    e.handle(200, &tick(ME, MOB, 0x38, None, None)); // attempt: ignored
+    e.handle(300, &tick(555, MOB, 0x30, Some(10), Some(ME))); // attempt mode → ignored too
+    e.handle(400, &tick(555, MOB, 0x12, Some(40), Some(ME))); // summon tick: source 555 hits our enemy
+    let s = e.current().unwrap();
+    assert_eq!(row(&s, "Me").damage, 125);
+    assert_eq!(row(&s, "#555").damage, 40);
+}
+
+#[test]
+fn combat_end_for_main_target_closes() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &dmg(ME, MOB, 100));
+    e.handle(100, &dmg(ME, 101, 5));
+    e.handle(
+        200,
+        &Message::CombatToggle(CombatToggle {
+            target: 101,
+            ended: true,
+            enrage_at_ms: None,
+        }),
+    );
+    assert!(e.current().is_some());
+    e.handle(
+        300,
+        &Message::CombatToggle(CombatToggle {
+            target: MOB,
+            ended: true,
+            enrage_at_ms: None,
+        }),
+    );
+    assert!(e.current().is_none());
+    assert_eq!(e.finished().len(), 1);
+}
+
+#[test]
+fn without_own_identity_first_attacker_is_seeded() {
+    let mut e = Engine::new(Config::default());
+    e.handle(0, &dmg(7, MOB, 100));
+    e.handle(100, &dmg(8, MOB, 50)); // hits the same enemy → ally
+    let s = e.current().unwrap();
+    assert_eq!(s.players.len(), 2);
+    assert_eq!(s.total_damage, 150);
+}
+
+#[test]
+fn player_healing_a_full_hp_target_stays_an_ally() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    player(&mut e, HEALER, "Healer");
+    e.handle(0, &dmg(ME, MOB, 1));
+    e.handle(0, &hp(ME, 1_000));
+    e.handle(100, &dmg(HEALER, ME, 300));
+    e.handle(150, &hp(ME, 1_000)); // full HP: no change
+    e.handle(200, &dmg(MOB, ME, 100));
+    e.handle(250, &hp(ME, 900));
+    e.handle(300, &dmg(HEALER, ME, 300));
+    e.handle(350, &hp(ME, 1_000)); // +100
+    let s = e.current().unwrap();
+    let h = row(&s, "Healer");
+    assert_eq!(
+        (h.heal_raw, h.heal_effective, h.damage_taken),
+        (600, 100, 0)
+    );
+    assert_eq!(row(&s, "Me").damage_taken, 100);
+}
+
+#[test]
+fn unknown_source_damage_is_not_counted_twice() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &dmg(ME, MOB, 1));
+    e.handle(0, &hp(ME, 1_000));
+    e.handle(100, &dmg(200, ME, 150));
+    e.handle(200, &hp(ME, 850));
+    e.handle(300, &dmg(HEALER, ME, 100));
+    e.handle(400, &hp(ME, 950)); // the earlier 150 must not be added back again
+    let s = e.current().unwrap();
+    assert_eq!(row(&s, "#3").heal_effective, 100);
+    assert_eq!(row(&s, "Me").damage_taken, 150);
+}

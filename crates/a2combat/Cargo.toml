@@ -1,0 +1,11 @@
+[package]
+name = "a2combat"
+description = "Combat engine: encounters, DPS, hit rates, effective healing, deaths"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+a2proto = { path = "../a2proto" }
+serde = { workspace = true }
