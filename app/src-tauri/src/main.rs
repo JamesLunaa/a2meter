@@ -31,6 +31,7 @@ enum Action {
     ToggleView,
     ClickThrough,
     Reset,
+    Counting,
 }
 
 type History = Result<Arc<Mutex<Store>>, String>;
@@ -48,6 +49,8 @@ struct AppState {
     settings_path: PathBuf,
     recordings: PathBuf,
     click_through: AtomicBool,
+    /// Fights are being counted (the Start/Pause state).
+    counting: AtomicBool,
     hotkeys: Mutex<Vec<(Shortcut, Action)>>,
 }
 
@@ -79,6 +82,7 @@ fn start_service(
     recordings: &Path,
     fights: &Sender<EncounterSummary>,
     npc_names: &HashMap<u32, String>,
+    counting: bool,
 ) -> Service {
     Service::start(Options {
         source: source(s, recordings),
@@ -86,6 +90,7 @@ fn start_service(
         keep_finished: 50,
         on_finished: Some(fights.clone()),
         npc_names: npc_names.clone(),
+        counting,
     })
 }
 
@@ -188,6 +193,22 @@ fn reset_fight(app: AppHandle, state: State<'_, AppState>) {
     let _ = app.emit("notice", notice);
 }
 
+/// Starts or pauses counting fights (button and hotkey). Pausing ends the running fight;
+/// traffic is still read so names and the party stay known.
+#[tauri::command]
+fn set_counting(app: AppHandle, state: State<'_, AppState>, on: bool) {
+    state.counting.store(on, Ordering::SeqCst);
+    if let Ok(service) = state.service.lock() {
+        service.set_counting(on);
+    }
+    let notice = if on {
+        "Counting started"
+    } else {
+        "Counting paused: fights aren't recorded"
+    };
+    let _ = app.emit("notice", notice);
+}
+
 #[tauri::command]
 fn list_fights(state: State<'_, AppState>, filter: Filter) -> Result<Page, String> {
     with_history(&state, |s| s.list(&filter))
@@ -281,7 +302,8 @@ fn save_settings(
             .lock()
             .map(|n| n.clone())
             .unwrap_or_default();
-        *service = start_service(&new, &state.recordings, &state.fights_tx, &names);
+        let counting = state.counting.load(Ordering::SeqCst);
+        *service = start_service(&new, &state.recordings, &state.fights_tx, &names, counting);
     }
     if new.history_days != old.history_days
         && with_history(&state, |s| {
@@ -292,6 +314,25 @@ fn save_settings(
     {
         let _ = app.emit("history", ());
     }
+    let _ = app.emit("settings", &new);
+    Ok(())
+}
+
+/// Changes only the overlay opacity (from the overlay's own slider).
+#[tauri::command]
+fn set_overlay_opacity(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    opacity: f64,
+) -> Result<(), String> {
+    let new = {
+        let mut s = state.settings.lock().map_err(|e| e.to_string())?;
+        s.overlay_opacity = opacity;
+        *s = s.clone().sanitized();
+        s.clone()
+    };
+    new.save(&state.settings_path)
+        .map_err(|e| format!("can't save settings: {e}"))?;
     let _ = app.emit("settings", &new);
     Ok(())
 }
@@ -366,6 +407,10 @@ fn on_hotkey(app: &AppHandle, shortcut: &Shortcut) {
             let _ = apply_click_through(app, on);
         }
         Some(Action::Reset) => reset_fight(app.clone(), state),
+        Some(Action::Counting) => {
+            let on = !state.counting.load(Ordering::SeqCst);
+            set_counting(app.clone(), state, on);
+        }
         None => {}
     }
 }
@@ -375,6 +420,7 @@ fn register_hotkeys(app: &AppHandle, s: &Settings) -> Result<(), String> {
         (&s.hotkeys.toggle_view, Action::ToggleView),
         (&s.hotkeys.click_through, Action::ClickThrough),
         (&s.hotkeys.reset, Action::Reset),
+        (&s.hotkeys.counting, Action::Counting),
     ];
     let mut parsed = Vec::new();
     for (text, action) in wanted {
@@ -439,7 +485,8 @@ fn main() {
                 }
                 Err(e) => eprintln!("{e}"),
             }
-            let service = start_service(&settings, &recordings, &fights_tx, &npc_names);
+            let counting = !settings.start_paused;
+            let service = start_service(&settings, &recordings, &fights_tx, &npc_names, counting);
             app.manage(AppState {
                 service: Mutex::new(service),
                 history,
@@ -450,6 +497,7 @@ fn main() {
                 settings_path,
                 recordings,
                 click_through: AtomicBool::new(false),
+                counting: AtomicBool::new(counting),
                 hotkeys: Mutex::new(Vec::new()),
             });
             if settings.start_in_overlay {
@@ -495,11 +543,13 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             reset_fight,
+            set_counting,
             list_fights,
             get_fight,
             delete_fights,
             delete_all_fights,
             name_npc,
+            set_overlay_opacity,
             get_settings,
             save_settings,
             get_view_state,
@@ -519,7 +569,13 @@ mod tests {
     #[test]
     fn default_hotkeys_parse() {
         let h = Settings::default().hotkeys;
-        for text in [h.toggle_view, h.click_through, h.reset, "Alt+F9".into()] {
+        for text in [
+            h.toggle_view,
+            h.click_through,
+            h.reset,
+            h.counting,
+            "Alt+F9".into(),
+        ] {
             assert!(text.parse::<Shortcut>().is_ok(), "{text}");
         }
     }

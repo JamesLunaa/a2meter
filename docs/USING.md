@@ -13,13 +13,18 @@
 - **Fights:** every finished fight is saved to `history.sqlite` in `%APPDATA%\io.github.jameslunaa.a2meter`, so it survives restarts and exe updates. Filter by target or period, delete single fights, or tick two fights and press Compare to see them side by side. Settings can delete fights older than N days or the whole history.
 - **NPC names:** the game doesn't send NPC names, so targets show as "NPC <mob code>". Click ✎ next to a target to name it once; the name applies to every fight against that NPC, live and saved, and is kept in `npc_names.json` in the settings folder.
 - **Party:** your party (from the game) is always listed, even members who haven't done anything yet. Other players hitting the same target are dimmed. Summon and pet damage counts for their owner. The player detail shows **buffs given** to other party members.
-- **Overlay:** a small always-on-top panel. Drag it by its top bar; resize from the edges.
+- **Overlay:** a small always-on-top panel. Drag it by its top bar; resize from the edges. ◐ opens an opacity slider (or scroll over ◐); it's saved automatically.
 
 | Hotkey (default) | Does |
 |---|---|
 | Ctrl+Shift+M | switch between overlay and window |
 | Ctrl+Shift+L | lock the overlay (clicks go through to the game) / unlock |
 | Ctrl+Shift+R | end the current fight now |
+| Ctrl+Shift+P | start / pause counting fights |
+
+**How fights are split:** a fight starts with the first hit and ends when its main target (the enemy that took the most damage, usually the boss) dies or leaves combat, or after the fight timeout without combat. Switching to adds keeps the same fight (their damage counts too, the label stays on the boss); use **Damage vs** in the fight header to see the numbers against just the boss, or any single target (time = first to last hit on it; healing, damage taken and deaths stay fight-wide). While the boss is still in combat, e.g. an untargetable phase, the fight is kept open for up to 60 s of quiet. Your deaths are listed with who killed you and the last hits; the fight continues while your party fights. Leaving the zone ends the fight.
+
+**Start / Pause:** ⏸ Pause (window header, overlay bar or Ctrl+Shift+P) ends the running fight and stops counting; ▶ Start resumes. While paused the meter keeps reading the game quietly, so names, your party and NPCs are still right when you start again (e.g. just before a boss). Settings can start the app paused.
 
 Hotkeys, overlay opacity and size, fight timeout and "start in overlay mode" are in Settings.
 

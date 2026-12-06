@@ -23,6 +23,40 @@ pub struct EncounterSummary {
     pub total_damage: u64,
     pub players: Vec<PlayerRow>,
     pub deaths: Vec<DeathRecord>,
+    /// Damage against each enemy, most damaged first ("damage vs one target").
+    #[serde(default)]
+    pub targets: Vec<TargetSummary>,
+}
+
+/// Damage dealt to one enemy during an encounter.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TargetSummary {
+    pub id: u32,
+    pub name: String,
+    pub mob_code: Option<u32>,
+    pub damage: u64,
+    /// First to last hit on this target (at least one second).
+    pub duration_s: f64,
+    /// Each player's damage against this target, most first.
+    pub players: Vec<TargetPlayer>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TargetPlayer {
+    pub id: u32,
+    pub damage: u64,
+    /// Damage over the target's duration.
+    pub dps: f64,
+    pub share: f64,
+    pub hits: u64,
+    pub attempts: u64,
+    pub critical_rate: f64,
+    pub back_rate: f64,
+    pub perfect_rate: f64,
+    pub double_rate: f64,
+    pub block_rate: f64,
+    pub parry_rate: f64,
+    pub evade_rate: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -185,5 +219,53 @@ pub(crate) fn build(engine: &Engine, enc: &Encounter, finished: bool) -> Encount
         total_damage,
         players,
         deaths: enc.deaths.clone(),
+        targets: targets(engine, enc),
     }
+}
+
+fn targets(engine: &Engine, enc: &Encounter) -> Vec<TargetSummary> {
+    let mut out: Vec<TargetSummary> = enc
+        .per_target
+        .iter()
+        .map(|(&id, by_player)| {
+            let damage: u64 = by_player.values().map(|s| s.damage).sum();
+            let first = by_player
+                .values()
+                .filter_map(|s| s.first_ms)
+                .min()
+                .unwrap_or(0);
+            let last = by_player.values().map(|s| s.last_ms).max().unwrap_or(first);
+            let duration_s = ((last - first) as f64 / 1000.0).max(1.0);
+            let mut players: Vec<TargetPlayer> = by_player
+                .iter()
+                .map(|(&pid, s)| TargetPlayer {
+                    id: pid,
+                    damage: s.damage,
+                    dps: s.damage as f64 / duration_s,
+                    share: rate(s.damage, damage),
+                    hits: s.hits,
+                    attempts: s.attempts,
+                    critical_rate: rate(s.critical, s.hits),
+                    back_rate: rate(s.back, s.hits),
+                    perfect_rate: rate(s.perfect, s.hits),
+                    double_rate: rate(s.double, s.hits),
+                    block_rate: rate(s.blocked, s.attempts),
+                    parry_rate: rate(s.parried, s.attempts),
+                    evade_rate: rate(s.evaded, s.attempts),
+                })
+                .collect();
+            players.sort_by(|a, b| b.damage.cmp(&a.damage).then(a.id.cmp(&b.id)));
+            TargetSummary {
+                id,
+                name: engine.name(id),
+                mob_code: engine.mob_code(id),
+                damage,
+                duration_s,
+                players,
+            }
+        })
+        .filter(|t| t.damage > 0 || t.players.iter().any(|p| p.attempts > 0))
+        .collect();
+    out.sort_by(|a, b| b.damage.cmp(&a.damage).then(a.id.cmp(&b.id)));
+    out
 }

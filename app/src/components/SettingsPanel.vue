@@ -47,6 +47,10 @@ async function save() {
         End a fight after
         <input v-model.number="draft.idle_timeout_s" type="number" min="3" max="120" /> seconds without combat
       </label>
+      <label>
+        <input v-model="draft.start_paused" type="checkbox" />
+        Start with counting paused (press Start or the hotkey when a fight you care about begins)
+      </label>
     </fieldset>
 
     <fieldset>
@@ -97,6 +101,7 @@ async function save() {
       <label>Switch overlay / window <input v-model.trim="draft.hotkeys.toggle_view" /></label>
       <label>Lock overlay (click-through) <input v-model.trim="draft.hotkeys.click_through" /></label>
       <label>End current fight <input v-model.trim="draft.hotkeys.reset" /></label>
+      <label>Start / pause counting <input v-model.trim="draft.hotkeys.counting" /></label>
       <p class="muted">Format: Ctrl+Shift+M, Alt+F9, …</p>
     </fieldset>
 

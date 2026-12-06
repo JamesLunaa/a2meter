@@ -1,6 +1,15 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { setClickThrough, toggleView, useNotice, useSettings, useSnapshot, useViewState } from "./backend";
+import { computed, ref } from "vue";
+import {
+  setClickThrough,
+  setCounting,
+  setOverlayOpacity,
+  toggleView,
+  useNotice,
+  useSettings,
+  useSnapshot,
+  useViewState,
+} from "./backend";
 import { dur, num, short } from "./format";
 
 const snap = useSnapshot();
@@ -10,7 +19,22 @@ const notice = useNotice();
 
 const fight = computed(() => snap.value?.current ?? snap.value?.finished[0] ?? null);
 const rows = computed(() => (fight.value?.players ?? []).filter((p) => p.damage > 0 || p.heal_effective > 0).slice(0, 8));
+// opacity: applied at once, saved shortly after the last change
+const showOpacity = ref(false);
+let saving: number | undefined;
+function setOpacity(value: number) {
+  const v = Math.min(1, Math.max(0.3, Math.round(value * 100) / 100));
+  settings.value.overlay_opacity = v;
+  window.clearTimeout(saving);
+  saving = window.setTimeout(() => setOverlayOpacity(v), 400);
+}
+function wheelOpacity(e: WheelEvent) {
+  setOpacity(settings.value.overlay_opacity + (e.deltaY < 0 ? 0.05 : -0.05));
+}
+
+const counting = computed(() => snap.value?.status.counting ?? true);
 const idleText = computed(() => {
+  if (!counting.value) return "Paused";
   switch (snap.value?.status.state) {
     case "waiting_for_game": return "Waiting for Aion 2…";
     case "error": return "Error, open the window for details";
@@ -24,12 +48,26 @@ const idleText = computed(() => {
     <div class="bar" data-tauri-drag-region>
       <span v-if="notice" class="target notice" data-tauri-drag-region>{{ notice }}</span>
       <template v-else-if="fight">
-        <span v-if="!snap?.current" class="ended" data-tauri-drag-region>Ended</span>
+        <span v-if="!counting" class="ended paused" data-tauri-drag-region>Paused</span>
+        <span v-else-if="!snap?.current" class="ended" data-tauri-drag-region>Ended</span>
         <span class="target" data-tauri-drag-region>{{ fight.main_target ?? "Fight" }}</span>
         <span class="num" data-tauri-drag-region>{{ dur(fight.duration_s) }}</span>
         <span class="num" data-tauri-drag-region>{{ short(fight.total_damage) }}</span>
       </template>
       <span v-else class="target muted" data-tauri-drag-region>{{ idleText }}</span>
+      <button
+        class="icon"
+        :class="{ on: !counting }"
+        :title="`${counting ? 'Pause' : 'Start'} counting (${settings.hotkeys.counting})`"
+        @click="setCounting(!counting)"
+      >{{ counting ? "⏸" : "▶" }}</button>
+      <button
+        class="icon"
+        :class="{ on: showOpacity }"
+        title="Opacity (click for a slider, or scroll here)"
+        @click="showOpacity = !showOpacity"
+        @wheel.prevent="wheelOpacity"
+      >◐</button>
       <button class="icon" :title="`Open the window (${settings.hotkeys.toggle_view})`" @click="toggleView">▣</button>
       <button
         class="lock icon"
@@ -37,6 +75,18 @@ const idleText = computed(() => {
         :title="`Click-through (${settings.hotkeys.click_through})`"
         @click="setClickThrough(!view.click_through)"
       >{{ view.click_through ? "🔒" : "🔓" }}</button>
+    </div>
+    <div v-if="showOpacity" class="opacity">
+      <span class="muted">Opacity</span>
+      <input
+        type="range"
+        min="0.3"
+        max="1"
+        step="0.05"
+        :value="settings.overlay_opacity"
+        @input="setOpacity(Number(($event.target as HTMLInputElement).value))"
+      />
+      <span class="num">{{ Math.round(settings.overlay_opacity * 100) }}%</span>
     </div>
     <div
       v-for="(p, i) in rows"
@@ -81,6 +131,9 @@ const idleText = computed(() => {
 .notice {
   color: var(--accent);
 }
+.ended.paused {
+  color: var(--accent);
+}
 .ended {
   color: var(--muted);
   font-size: 11px;
@@ -96,8 +149,21 @@ const idleText = computed(() => {
 .icon:hover {
   opacity: 1;
 }
-.lock.on {
+.lock.on,
+.icon.on {
   opacity: 1;
+}
+.opacity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px 5px;
+  font-size: 12px;
+  background: rgba(0, 0, 0, 0.25);
+}
+.opacity input {
+  flex: 1;
+  min-width: 0;
 }
 .row {
   display: grid;

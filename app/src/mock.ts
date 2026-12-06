@@ -1,5 +1,5 @@
 // A made-up fight for developing the UI outside Tauri.
-import type { Encounter, PlayerRow, Snapshot } from "./types";
+import type { Encounter, PlayerRow, Snapshot, TargetSummary } from "./types";
 
 const roster = [
   { id: 1, name: "Kaelith", self: true, dps: 8400, crit: 0.31, heal: 0 },
@@ -55,6 +55,31 @@ export function encounter(id: number, start: number, seconds: number, finished: 
   const total = players.reduce((s, p) => s + p.damage, 0);
   players.forEach((p) => (p.share = p.damage / total));
   players.sort((a, b) => b.damage - a.damage);
+  // the boss takes most of it, an add the rest
+  const target = (tid: number, name: string, code: number, part: number): TargetSummary => ({
+    id: tid,
+    name,
+    mob_code: code,
+    damage: Math.round(total * part),
+    duration_s: seconds * (part > 0.5 ? 1 : 0.3),
+    players: players
+      .filter((p) => p.damage > 0)
+      .map((p) => ({
+        id: p.id,
+        damage: Math.round(p.damage * part),
+        dps: (p.damage * part) / Math.max(seconds * (part > 0.5 ? 1 : 0.3), 1),
+        share: p.share,
+        hits: Math.round(p.hits * part),
+        attempts: Math.round(p.attempts * part),
+        critical_rate: p.critical_rate,
+        back_rate: p.back_rate,
+        perfect_rate: p.perfect_rate,
+        double_rate: p.double_rate,
+        block_rate: p.block_rate,
+        parry_rate: p.parry_rate,
+        evade_rate: p.evade_rate,
+      })),
+  });
   return {
     id,
     start_ms: start,
@@ -64,6 +89,7 @@ export function encounter(id: number, start: number, seconds: number, finished: 
     main_target: "Vorgath the Unbound",
     main_target_code: 2400900,
     pvp: false,
+    targets: [target(900, "Vorgath the Unbound", 2400900, 0.9), target(901, "Shadow Hound", 2400901, 0.1)],
     total_damage: total,
     players,
     deaths: seconds > 40 ? [{
@@ -94,6 +120,7 @@ export function mockSnapshot(elapsedMs: number): Snapshot {
       packets: Math.floor(elapsedMs * 3.1),
       game_connections: 1,
       recording: "C:\\a2meter\\recordings\\a2meter_20261206_153045.pcap",
+      counting: true,
     },
     current: encounter(3, now - seconds * 1000, seconds, false),
     finished: [

@@ -57,6 +57,34 @@ export interface PlayerRow {
   deaths: number;
 }
 
+/** One player's damage against one target. */
+export interface TargetPlayer {
+  id: number;
+  damage: number;
+  dps: number;
+  share: number;
+  hits: number;
+  attempts: number;
+  critical_rate: number;
+  back_rate: number;
+  perfect_rate: number;
+  double_rate: number;
+  block_rate: number;
+  parry_rate: number;
+  evade_rate: number;
+}
+
+/** Damage dealt to one enemy during a fight. */
+export interface TargetSummary {
+  id: number;
+  name: string;
+  mob_code: number | null;
+  damage: number;
+  /** First to last hit on this target. */
+  duration_s: number;
+  players: TargetPlayer[];
+}
+
 export interface Encounter {
   id: number;
   start_ms: number;
@@ -70,6 +98,8 @@ export interface Encounter {
   total_damage: number;
   players: PlayerRow[];
   deaths: DeathRecord[];
+  /** Most damaged first. Missing in fights saved by older versions. */
+  targets?: TargetSummary[];
 }
 
 export type CaptureState = "starting" | "waiting_for_game" | "capturing" | "replaying" | "finished" | "error";
@@ -82,6 +112,8 @@ export interface Status {
   packets: number;
   game_connections: number;
   recording: string | null;
+  /** Fights are being counted (false while paused). */
+  counting: boolean;
 }
 
 export interface Snapshot {
@@ -95,6 +127,7 @@ export interface Hotkeys {
   toggle_view: string;
   click_through: string;
   reset: string;
+  counting: string;
 }
 
 export interface Settings {
@@ -106,6 +139,7 @@ export interface Settings {
   start_in_overlay: boolean;
   hotkeys: Hotkeys;
   history_days: number;
+  start_paused: boolean;
 }
 
 /** One saved fight in the history list. */
