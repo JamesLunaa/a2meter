@@ -1,0 +1,27 @@
+[project]
+name = "a2tools"
+version = "0.1.0"
+description = "Protocol analysis tools for a passive Aion 2 combat meter"
+requires-python = ">=3.14"
+dependencies = [
+    "dpkt>=1.9.8",
+    "lz4>=4.3",
+]
+
+[project.scripts]
+a2 = "a2tools.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = "tools"
+module-name = "a2tools"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tools"]
