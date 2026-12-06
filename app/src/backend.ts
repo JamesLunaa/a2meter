@@ -201,3 +201,10 @@ export function onHistoryChange(onChange: () => void) {
     stop?.();
   });
 }
+
+/** Names an NPC by mob code, in live fights and saved history ("" resets it). */
+export async function nameNpc(code: number, name: string): Promise<void> {
+  if (inTauri) await invoke("name_npc", { code, name });
+  else mockHistory.filter((f) => f.main_target_code === code).forEach((f) => (f.main_target = name || `NPC ${code}`));
+  historyChanged.forEach((f) => f());
+}

@@ -1,6 +1,9 @@
 use a2combat::{Config, EncounterSummary, Engine, PlayerRow};
 use a2proto::messages::special;
-use a2proto::{CombatToggle, Damage, Death, Identity, Message, Points, Tick};
+use a2proto::{
+    CombatToggle, Damage, Death, Effect, Effects, Identity, Message, NpcSpawn, PartyMember, Points,
+    Tick,
+};
 
 const ME: u32 = 1;
 const ALLY: u32 = 2;
@@ -343,4 +346,124 @@ fn unknown_source_damage_is_not_counted_twice() {
     let s = e.current().unwrap();
     assert_eq!(row(&s, "#3").heal_effective, 100);
     assert_eq!(row(&s, "Me").damage_taken, 150);
+}
+
+fn spawn(actor: u32, mob_code: u32, owner: Option<u32>) -> Message {
+    Message::NpcSpawn(NpcSpawn {
+        actor,
+        mob_code,
+        hp: 1_000,
+        max_hp: 1_000,
+        owner,
+        enrage_at_ms: None,
+    })
+}
+
+fn party_member(slot: u8, actor: u32, name: &str) -> PartyMember {
+    PartyMember {
+        slot,
+        actor,
+        server_id: 1,
+        nickname: name.into(),
+        class_id: 1,
+        hp: 100,
+        max_hp: 100,
+        online: true,
+    }
+}
+
+fn buff(target: u32, instance: u32, caster: u32, duration_ms: i64, single: bool) -> Message {
+    Message::Effects(Effects {
+        target,
+        single,
+        effects: vec![Effect {
+            instance,
+            code: 1,
+            duration_ms,
+            expires_at_ms: 0,
+            caster: Some(caster),
+            level: 1,
+            source_skill: None,
+            removing: false,
+        }],
+    })
+}
+
+#[test]
+fn npcs_are_named_by_mob_code() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &spawn(MOB, 2_400_032, None));
+    e.handle(10, &dmg(ME, MOB, 50));
+    let s = e.current().unwrap();
+    assert_eq!(s.main_target.as_deref(), Some("NPC 2400032"));
+    assert_eq!((s.main_target_code, s.pvp), (Some(2_400_032), false));
+
+    e.set_npc_names([(2_400_032, "Training Scarecrow".to_owned())].into());
+    assert_eq!(
+        e.current().unwrap().main_target.as_deref(),
+        Some("Training Scarecrow")
+    );
+
+    e.close();
+    e.set_npc_names(Default::default());
+    assert_eq!(
+        e.finished()[0].main_target.as_deref(),
+        Some("NPC 2400032"),
+        "finished fights follow renames"
+    );
+}
+
+#[test]
+fn summon_damage_counts_for_its_owner() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &spawn(500, 2_100_000, Some(ME)));
+    e.handle(10, &dmg(ME, MOB, 100));
+    e.handle(20, &dmg(500, MOB, 30));
+    let s = finish(e);
+    assert_eq!(s[0].players.len(), 1);
+    assert_eq!(row(&s[0], "Me").damage, 130);
+}
+
+#[test]
+fn party_members_are_listed_and_never_enemies() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(
+        0,
+        &Message::PartyList(vec![
+            party_member(1, ME, "Me"),
+            party_member(2, ALLY, "Ally"),
+            party_member(3, 0, "Faraway"),
+        ]),
+    );
+    e.handle(10, &dmg(ME, MOB, 100));
+    // a stranger hits the same mob: kept, but not in the party
+    e.handle(20, &dmg(77, MOB, 10));
+    let s = finish(e);
+    let ally = row(&s[0], "Ally");
+    assert!(ally.in_party && ally.damage == 0, "{ally:?}");
+    assert!(row(&s[0], "Me").in_party);
+    assert!(!row(&s[0], "#77").in_party);
+    assert!(s[0].players.iter().all(|p| p.name != "Faraway"));
+}
+
+#[test]
+fn buffs_given_count_new_buffs_on_other_allies() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &Message::PartyList(vec![party_member(2, ALLY, "Ally")]));
+    e.handle(10, &dmg(ME, MOB, 100));
+    e.handle(20, &buff(ALLY, 1, ME, 30_000, false)); // new
+    e.handle(30, &buff(ALLY, 1, ME, 30_000, false)); // same instance in the next full list
+    e.handle(40, &buff(ALLY, 2, ME, 30_000, true)); // another one
+    e.handle(50, &buff(ALLY, 3, ME, -1, true)); // permanent aura: not counted
+    e.handle(60, &buff(ME, 4, ME, 30_000, true)); // on yourself: not counted
+    e.handle(70, &buff(MOB, 5, ME, 30_000, true)); // debuff on the enemy: not counted
+    let s = finish(e);
+    let me = row(&s[0], "Me");
+    assert_eq!(me.buffs_given, 2);
+    assert_eq!(me.buffs_given_to[0].name, "Ally");
+    assert_eq!(s[0].end_ms, 10, "buffs don't extend the fight");
 }

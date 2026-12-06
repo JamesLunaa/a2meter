@@ -109,3 +109,45 @@ fn delete_prune_and_reopen() {
     drop(s);
     std::fs::remove_file(&path).unwrap();
 }
+
+#[test]
+fn rename_target_by_mob_code() {
+    let s = Store::open_in_memory().unwrap();
+    let mut f = fight(1_000, Some("NPC 2400032"), 10);
+    f.main_target_code = Some(2_400_032);
+    let a = s.save(&f).unwrap();
+    s.save(&fight(2_000, Some("Boss"), 10)).unwrap();
+    assert_eq!(s.rename_target(2_400_032, "Training Scarecrow").unwrap(), 1);
+    assert_eq!(
+        s.get(a).unwrap().unwrap().main_target.as_deref(),
+        Some("Training Scarecrow")
+    );
+    let page = s
+        .list(&Filter {
+            target: Some("scarecrow".into()),
+            ..Filter::default()
+        })
+        .unwrap();
+    assert_eq!(page.fights.len(), 1);
+}
+
+#[test]
+fn upgrades_a_file_without_target_codes() {
+    let path = std::env::temp_dir().join(format!("a2store-old-{}.sqlite", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "CREATE TABLE fights (id INTEGER PRIMARY KEY, start_ms INTEGER NOT NULL,
+             end_ms INTEGER NOT NULL, duration_s REAL NOT NULL, target TEXT,
+             total_damage INTEGER NOT NULL, party_size INTEGER NOT NULL,
+             deaths INTEGER NOT NULL, self_dps REAL, data TEXT NOT NULL)",
+        )
+        .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    s.save(&fight(1_000, None, 1)).unwrap();
+    assert_eq!(s.list(&Filter::default()).unwrap().total, 1);
+    drop(s);
+    std::fs::remove_file(&path).unwrap();
+}

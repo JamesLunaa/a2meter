@@ -50,6 +50,13 @@ const rates = computed(() => [
             <dt>{{ h.name }}</dt><dd class="num">{{ short(h.effective) }}</dd>
           </template>
         </dl>
+        <h4>Buffs given</h4>
+        <dl>
+          <dt title="New buffs cast on other party members">Total</dt><dd class="num">{{ num(player.buffs_given) }}</dd>
+          <template v-for="b in player.buffs_given_to" :key="b.id">
+            <dt>{{ b.name }}</dt><dd class="num">{{ num(b.count) }}</dd>
+          </template>
+        </dl>
       </div>
     </div>
   </section>
