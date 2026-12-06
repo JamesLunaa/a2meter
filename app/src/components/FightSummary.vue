@@ -3,14 +3,14 @@ import { computed } from "vue";
 import { dur, num, short } from "../format";
 import type { Encounter } from "../types";
 
-// `live` adds a Live/Ended tag (the Live tab shows the last fight once one ends).
-const props = defineProps<{ fight: Encounter; live?: boolean }>();
+// `state` adds a Live/Ended tag (the Live tab shows the last fight once one ends).
+const props = defineProps<{ fight: Encounter; state?: "live" | "ended" }>();
 const partyDps = computed(() => props.fight.total_damage / Math.max(props.fight.duration_s, 1));
 </script>
 
 <template>
   <div class="summary">
-    <span v-if="live !== undefined" class="tag" :class="{ on: live }">{{ live ? "● Live" : "Ended" }}</span>
+    <span v-if="state" class="tag" :class="{ on: state === 'live' }">{{ state === "live" ? "● Live" : "Ended" }}</span>
     <span class="target">{{ fight.main_target ?? "Unknown target" }}</span>
     <span><span class="muted">Time</span> <span class="num">{{ dur(fight.duration_s) }}</span></span>
     <span><span class="muted">Total</span> <span class="num">{{ short(fight.total_damage) }}</span></span>

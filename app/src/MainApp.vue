@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref } from "vue";
 import DeathList from "./components/DeathList.vue";
+import FightHistory from "./components/FightHistory.vue";
 import FightSummary from "./components/FightSummary.vue";
 import PlayerDetail from "./components/PlayerDetail.vue";
 import PlayerTable from "./components/PlayerTable.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
 import { resetFight, toggleView, useNotice, useSettings, useSnapshot } from "./backend";
-import { clock, dur, short } from "./format";
 import type { Encounter } from "./types";
 
 type Tab = "live" | "fights" | "deaths" | "settings";
@@ -22,12 +22,6 @@ const shownPlayer = computed(() => {
   const players = liveFight.value?.players ?? [];
   return players.find((p) => p.id === selectedPlayer.value) ?? players.find((p) => p.is_self) ?? players[0] ?? null;
 });
-
-const selectedFight = ref<number | null>(null);
-const fight = computed(() => snap.value?.finished.find((f) => f.id === selectedFight.value) ?? snap.value?.finished[0] ?? null);
-const fightPlayer = ref<number | null>(null);
-watch(selectedFight, () => (fightPlayer.value = null));
-const fightPlayerRow = computed(() => fight.value?.players.find((p) => p.id === fightPlayer.value) ?? null);
 
 const allDeaths = computed(() => {
   const fights = [...(snap.value?.current ? [snap.value.current] : []), ...(snap.value?.finished ?? [])];
@@ -72,7 +66,7 @@ const statusClass = computed(() => snap.value?.status.state ?? "starting");
       <p v-if="snap?.status.state === 'error'" class="error-box">{{ snap.status.message }}</p>
       <template v-if="tab === 'live'">
         <template v-if="liveFight">
-          <FightSummary :fight="liveFight" :live="!!snap?.current" />
+          <FightSummary :fight="liveFight" :state="snap?.current ? 'live' : 'ended'" />
           <p v-if="!snap?.current" class="muted note">Showing the last fight. Your next hit starts a new one.</p>
           <PlayerTable :players="liveFight.players" :selected="shownPlayer?.id" @select="selectedPlayer = $event" />
           <PlayerDetail v-if="shownPlayer" :player="shownPlayer" class="gap" />
@@ -80,25 +74,7 @@ const statusClass = computed(() => snap.value?.status.state ?? "starting");
         <p v-else class="muted empty">No fights yet. Start fighting and they'll show up here.</p>
       </template>
 
-      <template v-else-if="tab === 'fights'">
-        <p v-if="!snap?.finished.length" class="muted empty">No finished fights in this session.</p>
-        <div v-else class="fights">
-          <ul class="fight-list">
-            <li v-for="f in snap.finished" :key="f.id" :class="{ active: f.id === fight?.id }" @click="selectedFight = f.id">
-              <span class="num">{{ clock(f.start_ms) }}</span>
-              <span class="target">{{ f.main_target ?? "Unknown" }}</span>
-              <span class="num muted">{{ dur(f.duration_s) }} · {{ short(f.total_damage) }}</span>
-            </li>
-          </ul>
-          <div v-if="fight" class="fight">
-            <FightSummary :fight="fight" />
-            <PlayerTable :players="fight.players" :selected="fightPlayer" @select="fightPlayer = $event" />
-            <PlayerDetail v-if="fightPlayerRow" :player="fightPlayerRow" class="gap" />
-            <h4 v-if="fight.deaths.length">Deaths</h4>
-            <DeathList v-if="fight.deaths.length" :deaths="fight.deaths" />
-          </div>
-        </div>
-      </template>
+      <FightHistory v-else-if="tab === 'fights'" />
 
       <DeathList v-else-if="tab === 'deaths'" :deaths="allDeaths" />
 
@@ -195,46 +171,5 @@ main {
 .empty {
   margin-top: 40px;
   text-align: center;
-}
-.fights {
-  display: grid;
-  grid-template-columns: 240px 1fr;
-  gap: 12px;
-}
-.fight-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  overflow: auto;
-  max-height: calc(100vh - 90px);
-}
-.fight-list li {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 2px 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--line);
-  cursor: pointer;
-}
-.fight-list li .num.muted {
-  grid-column: 1 / -1;
-  text-align: left;
-}
-.fight-list li.active {
-  background: var(--panel-2);
-}
-.fight-list .target {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fight {
-  min-width: 0;
-}
-h4 {
-  color: var(--muted);
-  margin: 14px 0 4px;
 }
 </style>

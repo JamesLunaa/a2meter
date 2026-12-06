@@ -9,7 +9,8 @@
 
 ## Using the meter (`a2meter.exe`)
 - Start it before or after Aion 2. It waits for the game, then follows its connection.
-- **Window tabs:** Live (running fight, click a player for hit types and heals given), Fights (this session), Deaths, Settings.
+- **Window tabs:** Live (running fight, click a player for hit types and heals given), Fights (saved history), Deaths (this session), Settings.
+- **Fights:** every finished fight is saved to `history.sqlite` in `%APPDATA%\io.github.jameslunaa.a2meter`, so it survives restarts and exe updates. Filter by target or period, delete single fights, or tick two fights and press Compare to see them side by side. Settings can delete fights older than N days or the whole history.
 - **Overlay:** a small always-on-top panel. Drag it by its top bar; resize from the edges.
 
 | Hotkey (default) | Does |

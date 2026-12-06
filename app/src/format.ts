@@ -25,3 +25,7 @@ export function dur(seconds: number): string {
 /** Local wall-clock time of a unix-ms timestamp. */
 export const clock = (ms: number) =>
   new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+/** Local date and time of a unix-ms timestamp, e.g. "Dec 6, 20:41". */
+export const when = (ms: number) =>
+  new Date(ms).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });

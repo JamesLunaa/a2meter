@@ -1,10 +1,10 @@
 //! Read-only views of an encounter (what the UI and CLI show).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Encounter, Engine};
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct EncounterSummary {
     pub id: u64,
     pub start_ms: i64,
@@ -17,7 +17,7 @@ pub struct EncounterSummary {
     pub deaths: Vec<DeathRecord>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PlayerRow {
     pub id: u32,
     pub name: String,
@@ -46,14 +46,14 @@ pub struct PlayerRow {
     pub deaths: u64,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct HealTarget {
     pub id: u32,
     pub name: String,
     pub effective: u64,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DeathRecord {
     pub at_ms: i64,
     pub actor: u32,
@@ -63,7 +63,7 @@ pub struct DeathRecord {
     pub last_hits: Vec<HitRecord>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct HitRecord {
     pub at_ms: i64,
     pub source: u32,

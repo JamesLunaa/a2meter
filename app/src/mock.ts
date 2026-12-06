@@ -12,7 +12,7 @@ function wobble(seed: number, t: number) {
   return 1 + 0.12 * Math.sin(t / 1700 + seed) + 0.05 * Math.sin(t / 430 + seed * 3);
 }
 
-function encounter(id: number, start: number, seconds: number, finished: boolean): Encounter {
+export function encounter(id: number, start: number, seconds: number, finished: boolean): Encounter {
   const t = seconds * 1000;
   const players: PlayerRow[] = roster.map((r) => {
     const dps = r.dps * wobble(r.id, t);

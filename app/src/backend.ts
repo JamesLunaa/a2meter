@@ -1,8 +1,8 @@
 // Talks to the Rust side when running inside Tauri; otherwise serves a mock fight so the UI
 // can be developed in a normal browser (`npm run dev`).
 import { onMounted, onUnmounted, ref, type Ref } from "vue";
-import { mockSnapshot } from "./mock";
-import type { Settings, Snapshot, ViewState } from "./types";
+import { encounter, mockSnapshot } from "./mock";
+import type { Encounter, FightMeta, HistoryFilter, HistoryPage, Settings, Snapshot, ViewState } from "./types";
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
 
@@ -14,6 +14,7 @@ const defaultSettings: Settings = {
   overlay_scale: 1,
   start_in_overlay: false,
   hotkeys: { toggle_view: "Ctrl+Shift+M", click_through: "Ctrl+Shift+L", reset: "Ctrl+Shift+R" },
+  history_days: 0,
 };
 let mockSettings = structuredClone(defaultSettings);
 let mockView: ViewState = { click_through: false };
@@ -133,4 +134,70 @@ export async function toggleView(): Promise<void> {
 export async function setClickThrough(on: boolean): Promise<void> {
   if (inTauri) return invoke("set_click_through", { on });
   mockView = { click_through: on };
+}
+
+// ---- fight history ----
+
+// Browser preview: a few made-up fights over the last days.
+let mockHistory: Encounter[] = Array.from({ length: 12 }, (_, i) => {
+  const f = encounter(i + 1, Date.now() - (i + 1) * 5 * 3_600_000, 40 + ((i * 37) % 150), true);
+  f.main_target = ["Training Scarecrow", "Kromede", "Debilkarim"][i % 3];
+  return f;
+});
+
+function meta(f: Encounter): FightMeta {
+  return {
+    id: f.id,
+    start_ms: f.start_ms,
+    end_ms: f.end_ms,
+    duration_s: f.duration_s,
+    target: f.main_target,
+    total_damage: f.total_damage,
+    party_size: f.players.length,
+    deaths: f.deaths.length,
+    self_dps: f.players.find((p) => p.is_self)?.dps ?? null,
+  };
+}
+
+export async function listFights(filter: HistoryFilter): Promise<HistoryPage> {
+  if (inTauri) return invoke<HistoryPage>("list_fights", { filter });
+  const t = filter.target?.trim().toLowerCase();
+  const all = mockHistory
+    .filter((f) => (!t || f.main_target?.toLowerCase().includes(t)) && f.start_ms >= (filter.since_ms ?? 0))
+    .map(meta);
+  const offset = filter.offset ?? 0;
+  return { fights: all.slice(offset, offset + (filter.limit || 100)), total: all.length };
+}
+
+export async function getFight(id: number): Promise<Encounter | null> {
+  if (inTauri) return invoke<Encounter | null>("get_fight", { id });
+  return structuredClone(mockHistory.find((f) => f.id === id) ?? null);
+}
+
+export async function deleteFights(ids: number[]): Promise<void> {
+  if (inTauri) await invoke("delete_fights", { ids });
+  else mockHistory = mockHistory.filter((f) => !ids.includes(f.id));
+  historyChanged.forEach((f) => f());
+}
+
+export async function deleteAllFights(): Promise<void> {
+  if (inTauri) await invoke("delete_all_fights");
+  else mockHistory = [];
+  historyChanged.forEach((f) => f());
+}
+
+const historyChanged = new Set<() => void>();
+
+/** Calls `onChange` whenever fights are saved or deleted. */
+export function onHistoryChange(onChange: () => void) {
+  let stop: (() => void) | undefined;
+  onMounted(async () => {
+    historyChanged.add(onChange);
+    // deletes notify locally; saves come from the Rust side
+    if (inTauri) stop = await listen<null>("history", onChange);
+  });
+  onUnmounted(() => {
+    historyChanged.delete(onChange);
+    stop?.();
+  });
 }
