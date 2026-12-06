@@ -95,11 +95,23 @@ fn get_snapshot(state: State<'_, AppState>) -> Snapshot {
         .unwrap_or_default()
 }
 
+/// Ends the running fight now and tells every window what happened (the button and the
+/// hotkey both land here).
 #[tauri::command]
-fn reset_fight(state: State<'_, AppState>) {
-    if let Ok(s) = state.service.lock() {
-        s.reset();
+fn reset_fight(app: AppHandle, state: State<'_, AppState>) {
+    let Ok(service) = state.service.lock() else {
+        return;
+    };
+    let running = service.snapshot().current.is_some();
+    if running {
+        service.reset();
     }
+    let notice = if running {
+        "Fight ended, saved to Fights"
+    } else {
+        "No fight running"
+    };
+    let _ = app.emit("notice", notice);
 }
 
 #[tauri::command]
@@ -199,7 +211,7 @@ fn on_hotkey(app: &AppHandle, shortcut: &Shortcut) {
             let on = !state.click_through.load(Ordering::SeqCst);
             let _ = apply_click_through(app, on);
         }
-        Some(Action::Reset) => reset_fight(state),
+        Some(Action::Reset) => reset_fight(app.clone(), state),
         None => {}
     }
 }

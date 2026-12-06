@@ -5,7 +5,7 @@ import FightSummary from "./components/FightSummary.vue";
 import PlayerDetail from "./components/PlayerDetail.vue";
 import PlayerTable from "./components/PlayerTable.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
-import { resetFight, toggleView, useSettings, useSnapshot } from "./backend";
+import { resetFight, toggleView, useNotice, useSettings, useSnapshot } from "./backend";
 import { clock, dur, short } from "./format";
 import type { Encounter } from "./types";
 
@@ -13,6 +13,7 @@ type Tab = "live" | "fights" | "deaths" | "settings";
 const tab = ref<Tab>("live");
 const snap = useSnapshot();
 const settings = useSettings();
+const notice = useNotice();
 
 // Live tab: the running fight, or the last finished one when idle.
 const liveFight = computed<Encounter | null>(() => snap.value?.current ?? snap.value?.finished[0] ?? null);
@@ -59,7 +60,11 @@ const statusClass = computed(() => snap.value?.status.state ?? "starting");
       </nav>
       <span class="spacer" />
       <span class="status" :class="statusClass" :title="snap?.status.device">● {{ statusText }}</span>
-      <button title="End the current fight now" @click="resetFight">End fight</button>
+      <button
+        :disabled="!snap?.current"
+        :title="snap?.current ? `End the current fight now (${settings.hotkeys.reset})` : 'No fight running'"
+        @click="resetFight"
+      >End fight</button>
       <button :title="`Show the overlay (${settings.hotkeys.toggle_view})`" @click="toggleView">Overlay</button>
     </header>
 
@@ -67,8 +72,8 @@ const statusClass = computed(() => snap.value?.status.state ?? "starting");
       <p v-if="snap?.status.state === 'error'" class="error-box">{{ snap.status.message }}</p>
       <template v-if="tab === 'live'">
         <template v-if="liveFight">
-          <FightSummary :fight="liveFight" />
-          <p v-if="!snap?.current" class="muted note">No fight right now. Showing the last one.</p>
+          <FightSummary :fight="liveFight" :live="!!snap?.current" />
+          <p v-if="!snap?.current" class="muted note">Showing the last fight. Your next hit starts a new one.</p>
           <PlayerTable :players="liveFight.players" :selected="shownPlayer?.id" @select="selectedPlayer = $event" />
           <PlayerDetail v-if="shownPlayer" :player="shownPlayer" class="gap" />
         </template>
@@ -102,10 +107,32 @@ const statusClass = computed(() => snap.value?.status.state ?? "starting");
         <p v-if="snap?.status.recording" class="muted gap">Recording to {{ snap.status.recording }}</p>
       </template>
     </main>
+    <Transition name="fade">
+      <div v-if="notice" class="toast">{{ notice }}</div>
+    </Transition>
   </div>
 </template>
 
 <style scoped>
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  background: var(--panel-2);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.2s;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
 .layout {
   display: flex;
   flex-direction: column;

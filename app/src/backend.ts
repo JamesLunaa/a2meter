@@ -96,6 +96,33 @@ export async function saveSettings(settings: Settings): Promise<void> {
 
 export async function resetFight(): Promise<void> {
   if (inTauri) return invoke("reset_fight");
+  mockNotices.forEach((show) => show("Fight ended, saved to Fights"));
+}
+
+const mockNotices = new Set<(text: string) => void>();
+
+/** Short messages from the app (e.g. after ending a fight), shown for a few seconds. */
+export function useNotice(): Ref<string | null> {
+  const notice = ref<string | null>(null);
+  let timer: number | undefined;
+  const show = (text: string) => {
+    notice.value = text;
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => (notice.value = null), 2500);
+  };
+  let stop: (() => void) | undefined;
+  onMounted(async () => {
+    if (inTauri) stop = await listen<string>("notice", show);
+    else {
+      mockNotices.add(show);
+      stop = () => mockNotices.delete(show);
+    }
+  });
+  onUnmounted(() => {
+    stop?.();
+    window.clearTimeout(timer);
+  });
+  return notice;
 }
 
 /** Switch between the overlay and the main window. */
