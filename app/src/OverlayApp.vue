@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { setClickThrough, toggleView, useSettings, useSnapshot, useViewState } from "./backend";
+import { setClickThrough, toggleView, useNotice, useSettings, useSnapshot, useViewState } from "./backend";
 import { dur, num, short } from "./format";
 
 const snap = useSnapshot();
 const settings = useSettings();
 const view = useViewState();
+const notice = useNotice();
 
 const fight = computed(() => snap.value?.current ?? snap.value?.finished[0] ?? null);
 const rows = computed(() => (fight.value?.players ?? []).filter((p) => p.damage > 0 || p.heal_effective > 0).slice(0, 8));
@@ -21,7 +22,9 @@ const idleText = computed(() => {
 <template>
   <div class="overlay" :style="{ '--opacity': settings.overlay_opacity, zoom: settings.overlay_scale }">
     <div class="bar" data-tauri-drag-region>
-      <template v-if="fight">
+      <span v-if="notice" class="target notice" data-tauri-drag-region>{{ notice }}</span>
+      <template v-else-if="fight">
+        <span v-if="!snap?.current" class="ended" data-tauri-drag-region>Ended</span>
         <span class="target" data-tauri-drag-region>{{ fight.main_target ?? "Fight" }}</span>
         <span class="num" data-tauri-drag-region>{{ dur(fight.duration_s) }}</span>
         <span class="num" data-tauri-drag-region>{{ short(fight.total_damage) }}</span>
@@ -74,6 +77,14 @@ const idleText = computed(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.notice {
+  color: var(--accent);
+}
+.ended {
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
 }
 .icon {
   background: none;
