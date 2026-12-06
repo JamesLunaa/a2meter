@@ -10,6 +10,11 @@ captures/
 # Rust
 target/
 
+# App (Tauri + Vue)
+node_modules/
+app/dist/
+app/src-tauri/gen/
+
 # Python
 __pycache__/
 *.py[cod]

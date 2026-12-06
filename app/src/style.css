@@ -1,0 +1,125 @@
+:root {
+  --bg: #12141a;
+  --panel: #1a1d25;
+  --panel-2: #222631;
+  --line: #2c3140;
+  --text: #e6e8ee;
+  --muted: #8b92a5;
+  --accent: #f0b44c;
+  --self: #f0b44c;
+  --bar: #3d6fd6;
+  --bar-self: #c98a1f;
+  --good: #5cc48a;
+  --bad: #e5605a;
+  --radius: 6px;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+}
+
+html.overlay,
+html.overlay body {
+  background: transparent;
+  overflow: hidden;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--muted);
+}
+
+button.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+input,
+select {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 4px 8px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th {
+  font-weight: 600;
+  color: var(--muted);
+  text-align: right;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+th.left,
+td.left {
+  text-align: left;
+}
+
+td {
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+/* A row whose background is filled to the player's share of damage. */
+.share-row {
+  background-repeat: no-repeat;
+  background-image: linear-gradient(to right, var(--row-bar) var(--share), transparent var(--share));
+  --row-bar: rgba(61, 111, 214, 0.22);
+}
+
+.share-row.self {
+  --row-bar: rgba(240, 180, 76, 0.22);
+}
+
+.share-row.self .name {
+  color: var(--self);
+}
+
+.clickable {
+  cursor: pointer;
+}
+
+.clickable:hover td {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.selected td {
+  background: rgba(255, 255, 255, 0.06);
+}

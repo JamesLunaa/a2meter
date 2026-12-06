@@ -14,11 +14,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libpcap-dev
+      - run: sudo apt-get update && sudo apt-get install -y libpcap-dev libwebkit2gtk-4.1-dev librsvg2-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      # the app crate embeds the built frontend
+      - run: npm ci --prefix app && npm run build --prefix app
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
@@ -42,17 +49,29 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: app/package-lock.json
       - name: Npcap SDK
         shell: pwsh
         run: |
           Invoke-WebRequest $env:NPCAP_SDK_URL -OutFile npcap-sdk.zip
           Expand-Archive npcap-sdk.zip -DestinationPath npcap-sdk
           "LIBPCAP_LIBDIR=$PWD\npcap-sdk\Lib\x64" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - run: npm ci --prefix app
       # crates that don't load wpcap.dll at runtime (the runner has no Npcap installed)
       - run: cargo test -p a2proto -p a2combat
-      - run: cargo clippy -p a2capture -p a2cli -- -D warnings
+      - run: npm run build --prefix app
+      - run: cargo clippy -p a2capture -p a2service -p a2cli -p a2meter-app -- -D warnings
       - run: cargo build --release -p a2cli
+      - name: Build app
+        working-directory: app
+        run: npx tauri build --no-bundle
       - uses: actions/upload-artifact@v4
         with:
-          name: a2meter-cli-windows
-          path: target/release/a2meter-cli.exe
+          name: a2meter-windows
+          path: |
+            target/release/a2meter.exe
+            target/release/a2meter-cli.exe

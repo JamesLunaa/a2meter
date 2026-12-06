@@ -1,0 +1,48 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "a2meter",
+  "version": "0.1.0",
+  "identifier": "io.github.jameslunaa.a2meter",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "a2meter",
+        "url": "index.html",
+        "width": 1000,
+        "height": 640,
+        "minWidth": 640,
+        "minHeight": 400
+      },
+      {
+        "label": "overlay",
+        "title": "a2meter overlay",
+        "url": "overlay.html",
+        "width": 300,
+        "height": 230,
+        "minWidth": 200,
+        "minHeight": 80,
+        "transparent": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": true,
+        "shadow": false,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
+  }
+}

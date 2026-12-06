@@ -1,0 +1,100 @@
+// Mirrors the Rust types serialized by a2service / a2combat (snake_case fields).
+
+export interface HitRecord {
+  at_ms: number;
+  source: number;
+  source_name: string;
+  amount: number;
+}
+
+export interface DeathRecord {
+  at_ms: number;
+  actor: number;
+  name: string;
+  killer: number | null;
+  killer_name: string | null;
+  last_hits: HitRecord[];
+}
+
+export interface HealTarget {
+  id: number;
+  name: string;
+  effective: number;
+}
+
+export interface PlayerRow {
+  id: number;
+  name: string;
+  is_self: boolean;
+  damage: number;
+  dps: number;
+  share: number;
+  active_s: number;
+  hits: number;
+  attempts: number;
+  critical_rate: number;
+  back_rate: number;
+  perfect_rate: number;
+  double_rate: number;
+  block_rate: number;
+  parry_rate: number;
+  evade_rate: number;
+  heal_raw: number;
+  heal_effective: number;
+  overheal: number;
+  hps: number;
+  heals_given: HealTarget[];
+  damage_taken: number;
+  deaths: number;
+}
+
+export interface Encounter {
+  id: number;
+  start_ms: number;
+  end_ms: number;
+  duration_s: number;
+  finished: boolean;
+  main_target: string | null;
+  total_damage: number;
+  players: PlayerRow[];
+  deaths: DeathRecord[];
+}
+
+export type CaptureState = "starting" | "waiting_for_game" | "capturing" | "replaying" | "finished" | "error";
+
+export interface Status {
+  state: CaptureState;
+  message: string;
+  device: string;
+  servers: string[];
+  packets: number;
+  game_connections: number;
+  recording: string | null;
+}
+
+export interface Snapshot {
+  seq: number;
+  status: Status;
+  current: Encounter | null;
+  finished: Encounter[];
+}
+
+export interface Hotkeys {
+  toggle_view: string;
+  click_through: string;
+  reset: string;
+}
+
+export interface Settings {
+  idle_timeout_s: number;
+  record: boolean;
+  device: string | null;
+  overlay_opacity: number;
+  overlay_scale: number;
+  start_in_overlay: boolean;
+  hotkeys: Hotkeys;
+}
+
+export interface ViewState {
+  click_through: boolean;
+}
