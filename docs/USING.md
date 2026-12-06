@@ -2,9 +2,9 @@
 
 ## One-time
 1. **Npcap** must be installed. If another meter or Wireshark works on your PC, it already is. Otherwise get it from <https://npcap.com> and install with default options.
-2. Download a2meter: on GitHub, open **Actions** → latest **ci** run → **Artifacts** → `a2meter-windows` (a zip). Put both exes in their own folder, e.g. `C:\a2meter\`:
+2. Download a2meter from the [latest release](https://github.com/JamesLunaa/a2meter/releases/latest) and put it in its own folder, e.g. `C:\a2meter\`:
    - `a2meter.exe`: the meter (overlay + window)
-   - `a2meter-cli.exe`: the same meter in a console, for troubleshooting
+   - `a2meter-cli.exe` (optional): the same meter in a console, for troubleshooting
 3. The exes aren't code-signed, so Windows SmartScreen may warn: **More info → Run anyway**.
 
 ## Using the meter (`a2meter.exe`)
@@ -30,17 +30,17 @@ Hotkeys, overlay opacity and size, fight timeout and "start in overlay mode" are
 
 It only reads traffic (receive-only, filtered to the game servers) and never connects anywhere.
 
-## Sending results back
-With "Save raw game traffic" on (the default), each session is recorded in the `recordings` folder next to the exe:
-- `a2meter_<date>_<time>.pcap`: the raw game traffic
+## Recordings
+With "Save raw game traffic" on (Settings; on by default), each session is recorded in the `recordings` folder next to the exe:
+- `a2meter_<date>_<time>.pcap`: the raw game traffic, for checking numbers later (`a2meter-cli replay <file>`)
 
 The console version also writes `a2meter_<date>_<time>.encounters.json` (what it computed) when you stop it with Ctrl+C.
 
-To check numbers, copy the recording (plus screenshots of a reference meter's totals) into `captures/` on the Arch laptop. They stay out of git.
+Recordings can grow large and contain your session's traffic, which may include login tokens: delete old ones, and **don't attach them to public issues**. Turn recording off in Settings if you don't need it.
 
 ## If something's wrong
 - **"Npcap is not installed"**: install Npcap (step 1).
 - **"can't open capture"**: Npcap was installed with "restrict to administrators". Right-click the exe → **Run as administrator**.
-- **Stuck on "Waiting for Aion 2"** while the game runs: tell me. The process name may differ.
+- **Stuck on "Waiting for Aion 2"** while the game runs: the game's process name may have changed; please open an issue.
 - **Wrong network adapter**: run `a2meter-cli devices` in a terminal and put part of the right adapter's name in Settings → Network adapter.
 - **A hotkey doesn't work**: another program may use it. Pick another in Settings.

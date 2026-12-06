@@ -28,10 +28,15 @@ A passive combat meter for **Aion 2** (global servers) on Windows. It reads the 
 ## Install
 
 1. Install [Npcap](https://npcap.com) with the default options (a2meter doesn't bundle it).
-2. Download the latest build: [Actions](https://github.com/JamesLunaa/a2meter/actions) → newest successful run on `master` → artifact `a2meter-windows` (needs a GitHub login). It contains:
+2. Download from the [latest release](https://github.com/JamesLunaa/a2meter/releases/latest):
    - `a2meter.exe`: the app (overlay + window)
-   - `a2meter-cli.exe`: a console version, handy for troubleshooting
-3. Put them in a folder and run `a2meter.exe`. The exes aren't code-signed, so Windows SmartScreen may warn: *More info → Run anyway*.
+   - `a2meter-cli.exe` (optional): a console version, handy for troubleshooting
+3. Optional: check the download against `SHA256SUMS.txt` from the same release. In PowerShell: `Get-FileHash .\a2meter.exe` and compare the hash.
+4. Put the exe in its own folder (e.g. `C:\a2meter\`; it creates a `recordings` folder next to itself) and run it. The exes aren't code-signed, so Windows SmartScreen may warn: *More info → Run anyway*.
+
+Releases are built by GitHub Actions from the tagged source ([release workflow](.github/workflows/ci.yml)); what changed is in the [changelog](CHANGELOG.md). Development builds of every commit are under [Actions](https://github.com/JamesLunaa/a2meter/actions) (artifact `a2meter-windows`, needs a GitHub login).
+
+To update, replace the exe; settings and fight history are kept in `%APPDATA%`.
 
 Start it before or after the game; it waits for `AION2.exe` and follows its connection.
 
@@ -48,7 +53,7 @@ Hotkeys, the fight timeout, overlay opacity and size, history retention and more
 
 ## Status
 
-Damage, hit types and self-healing match a reference meter exactly on a solo test. Party features (party list, buffs given, summons) work on a recorded dungeon run but are still being checked side by side. [docs/PROTOCOL.md](docs/PROTOCOL.md) marks each protocol fact as confirmed or unverified.
+Damage, hit types and self-healing match a reference meter exactly on a solo test. Party features (party list, buffs given, summons) work on recorded dungeon runs, but per-player party numbers haven't been compared side by side with a reference meter yet (see the [changelog](CHANGELOG.md)). [docs/PROTOCOL.md](docs/PROTOCOL.md) marks each protocol fact as confirmed or unverified.
 
 ## Building from source
 
