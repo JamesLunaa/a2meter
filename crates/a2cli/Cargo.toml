@@ -1,6 +1,6 @@
 [package]
 name = "a2cli"
-description = "a2meter command line: replay a capture file (live capture in M3)"
+description = "a2meter command line: live capture with recording, and replay of recordings"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,3 +14,7 @@ path = "src/main.rs"
 a2capture = { path = "../a2capture" }
 a2combat = { path = "../a2combat" }
 serde_json = { workspace = true }
+ctrlc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }

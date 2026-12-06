@@ -30,7 +30,7 @@ pub fn replay(
             Err(e) => return Err(e),
         };
         stats.packets += 1;
-        let ts_ms = pkt.header.ts.tv_sec * 1000 + pkt.header.ts.tv_usec / 1000;
+        let ts_ms = crate::timestamp_ms(pkt.header);
         let Some(p) = packet::parse(link, pkt.data, ts_ms) else {
             continue;
         };

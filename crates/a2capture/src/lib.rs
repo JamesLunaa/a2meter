@@ -2,8 +2,11 @@
 //! [`GameStreams`] is fed parsed packets (from a file now, from Npcap live in M3) and emits
 //! decoded server→client messages of every flow that turns out to carry game traffic.
 
+pub mod live;
+pub mod npcap;
 pub mod offline;
 pub mod packet;
+pub mod procnet;
 pub mod tcp;
 
 use std::collections::HashMap;
@@ -148,6 +151,12 @@ impl Flow {
             self.held.clear();
         }
     }
+}
+
+/// Milliseconds since the epoch of a captured packet (`timeval` fields are 32-bit on Windows).
+#[allow(clippy::useless_conversion)] // a no-op on Linux, a widening on Windows
+pub(crate) fn timestamp_ms(h: &pcap::PacketHeader) -> i64 {
+    i64::from(h.ts.tv_sec) * 1000 + i64::from(h.ts.tv_usec) / 1000
 }
 
 #[cfg(test)]

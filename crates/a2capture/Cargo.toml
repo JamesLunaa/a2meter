@@ -11,6 +11,9 @@ a2proto = { path = "../a2proto" }
 pcap = { workspace = true }
 etherparse = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
 [dev-dependencies]
 a2combat = { path = "../a2combat" }
 lz4_flex = { workspace = true }

@@ -1,0 +1,58 @@
+name: ci
+
+on:
+  push:
+    branches: [master, dev]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libpcap-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run pytest -q
+
+  windows:
+    runs-on: windows-latest
+    env:
+      # Npcap's import library comes from the SDK; the runtime DLL is installed by the user.
+      NPCAP_SDK_URL: https://npcap.com/dist/npcap-sdk-1.15.zip
+      LIBPCAP_VER: "1.10.4"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Npcap SDK
+        shell: pwsh
+        run: |
+          Invoke-WebRequest $env:NPCAP_SDK_URL -OutFile npcap-sdk.zip
+          Expand-Archive npcap-sdk.zip -DestinationPath npcap-sdk
+          "LIBPCAP_LIBDIR=$PWD\npcap-sdk\Lib\x64" | Out-File -FilePath $env:GITHUB_ENV -Append
+      # crates that don't load wpcap.dll at runtime (the runner has no Npcap installed)
+      - run: cargo test -p a2proto -p a2combat
+      - run: cargo clippy -p a2capture -p a2cli -- -D warnings
+      - run: cargo build --release -p a2cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a2meter-cli-windows
+          path: target/release/a2meter-cli.exe
