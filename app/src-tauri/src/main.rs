@@ -8,6 +8,7 @@
 
 mod settings;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -40,6 +41,9 @@ struct AppState {
     history: History,
     /// Every service sends its finished fights here; the saver thread stores them.
     fights_tx: Sender<EncounterSummary>,
+    /// User-given NPC names by mob code, saved in `npc_names_path`.
+    npc_names: Mutex<HashMap<u32, String>>,
+    npc_names_path: PathBuf,
     settings: Mutex<Settings>,
     settings_path: PathBuf,
     recordings: PathBuf,
@@ -70,13 +74,26 @@ fn source(s: &Settings, recordings: &Path) -> Source {
     }
 }
 
-fn start_service(s: &Settings, recordings: &Path, fights: &Sender<EncounterSummary>) -> Service {
+fn start_service(
+    s: &Settings,
+    recordings: &Path,
+    fights: &Sender<EncounterSummary>,
+    npc_names: &HashMap<u32, String>,
+) -> Service {
     Service::start(Options {
         source: source(s, recordings),
         idle_timeout_s: s.idle_timeout_s,
         keep_finished: 50,
         on_finished: Some(fights.clone()),
+        npc_names: npc_names.clone(),
     })
+}
+
+fn load_npc_names(path: &Path) -> HashMap<u32, String> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
 }
 
 fn open_history(app: &AppHandle) -> History {
@@ -199,6 +216,44 @@ fn delete_all_fights(app: AppHandle, state: State<'_, AppState>) -> Result<usize
     Ok(n)
 }
 
+/// Names an NPC (by mob code) everywhere: live fights and saved history. An empty name
+/// goes back to "NPC <code>".
+#[tauri::command]
+fn name_npc(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    code: u32,
+    name: String,
+) -> Result<(), String> {
+    let name: String = name.trim().chars().take(64).collect();
+    let names = {
+        let mut names = state.npc_names.lock().map_err(|e| e.to_string())?;
+        if name.is_empty() {
+            names.remove(&code);
+        } else {
+            names.insert(code, name.clone());
+        }
+        names.clone()
+    };
+    if let Some(dir) = state.npc_names_path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let json = serde_json::to_string_pretty(&names).map_err(|e| e.to_string())?;
+    std::fs::write(&state.npc_names_path, json)
+        .map_err(|e| format!("can't save NPC names: {e}"))?;
+    if let Ok(service) = state.service.lock() {
+        service.set_npc_names(names);
+    }
+    let shown = if name.is_empty() {
+        format!("NPC {code}")
+    } else {
+        name
+    };
+    with_history(&state, |s| s.rename_target(code, &shown))?;
+    let _ = app.emit("history", ());
+    Ok(())
+}
+
 #[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> Settings {
     state.settings.lock().map(|s| s.clone()).unwrap_or_default()
@@ -221,7 +276,12 @@ fn save_settings(
     if old.capture_changed(&new) {
         let mut service = state.service.lock().map_err(|e| e.to_string())?;
         service.stop();
-        *service = start_service(&new, &state.recordings, &state.fights_tx);
+        let names = state
+            .npc_names
+            .lock()
+            .map(|n| n.clone())
+            .unwrap_or_default();
+        *service = start_service(&new, &state.recordings, &state.fights_tx, &names);
     }
     if new.history_days != old.history_days
         && with_history(&state, |s| {
@@ -363,6 +423,8 @@ fn main() {
         .setup(|app| {
             let handle = app.handle().clone();
             let settings_path = app.path().app_config_dir()?.join("settings.json");
+            let npc_names_path = app.path().app_config_dir()?.join("npc_names.json");
+            let npc_names = load_npc_names(&npc_names_path);
             let settings = Settings::load(&settings_path);
             let recordings = recordings_dir(&handle);
             let history = open_history(&handle);
@@ -377,11 +439,13 @@ fn main() {
                 }
                 Err(e) => eprintln!("{e}"),
             }
-            let service = start_service(&settings, &recordings, &fights_tx);
+            let service = start_service(&settings, &recordings, &fights_tx, &npc_names);
             app.manage(AppState {
                 service: Mutex::new(service),
                 history,
                 fights_tx,
+                npc_names: Mutex::new(npc_names),
+                npc_names_path,
                 settings: Mutex::new(settings.clone()),
                 settings_path,
                 recordings,
@@ -435,6 +499,7 @@ fn main() {
             get_fight,
             delete_fights,
             delete_all_fights,
+            name_npc,
             get_settings,
             save_settings,
             get_view_state,

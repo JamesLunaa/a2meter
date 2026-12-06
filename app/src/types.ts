@@ -16,6 +16,12 @@ export interface DeathRecord {
   last_hits: HitRecord[];
 }
 
+export interface BuffTarget {
+  id: number;
+  name: string;
+  count: number;
+}
+
 export interface HealTarget {
   id: number;
   name: string;
@@ -26,6 +32,7 @@ export interface PlayerRow {
   id: number;
   name: string;
   is_self: boolean;
+  in_party: boolean;
   damage: number;
   dps: number;
   share: number;
@@ -44,6 +51,8 @@ export interface PlayerRow {
   overheal: number;
   hps: number;
   heals_given: HealTarget[];
+  buffs_given: number;
+  buffs_given_to: BuffTarget[];
   damage_taken: number;
   deaths: number;
 }
@@ -55,6 +64,9 @@ export interface Encounter {
   duration_s: number;
   finished: boolean;
   main_target: string | null;
+  /** Mob code when the main target is an NPC (for naming it). */
+  main_target_code: number | null;
+  pvp: boolean;
   total_damage: number;
   players: PlayerRow[];
   deaths: DeathRecord[];

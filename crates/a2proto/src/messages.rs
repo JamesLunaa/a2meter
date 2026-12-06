@@ -12,6 +12,12 @@ pub mod opcode {
     pub const COMBAT_TOGGLE: u16 = 0x218D;
     pub const OWN_IDENTITY: u16 = 0x3336;
     pub const OTHER_IDENTITY: u16 = 0x4536;
+    pub const NPC_SPAWN: u16 = 0x4136;
+    pub const NPC_DESPAWN: u16 = 0x4236;
+    pub const EFFECTS: u16 = 0x2A38;
+    pub const EFFECT: u16 = 0x2B38;
+    pub const PARTY_LIST: u16 = 0x0092;
+    pub const PARTY_MEMBER_ADDED: u16 = 0x0D92;
 }
 
 /// Special bits of a [`Damage`] event.

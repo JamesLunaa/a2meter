@@ -1,6 +1,7 @@
 //! Capture (live, or a recording played back in real time) plus the combat engine on a
 //! background thread. Front ends (CLI, app) read [`Snapshot`]s and send [`Service::reset`].
 
+use std::collections::HashMap;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -37,6 +38,8 @@ pub struct Options {
     pub keep_finished: usize,
     /// Receives every fight once it finishes (e.g. to save it).
     pub on_finished: Option<Sender<EncounterSummary>>,
+    /// User-given NPC names by mob code.
+    pub npc_names: HashMap<u32, String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -75,6 +78,7 @@ pub struct Snapshot {
 enum Command {
     Reset,
     Stop,
+    NpcNames(HashMap<u32, String>),
 }
 
 pub struct Service {
@@ -121,6 +125,11 @@ impl Service {
     /// Ends the running fight now.
     pub fn reset(&self) {
         let _ = self.tx.send(Command::Reset);
+    }
+
+    /// Replaces the user-given NPC names (mob code → name).
+    pub fn set_npc_names(&self, names: HashMap<u32, String>) {
+        let _ = self.tx.send(Command::NpcNames(names));
     }
 
     /// Stops capturing (closing the running fight) and waits for the thread.
@@ -181,10 +190,11 @@ struct Worker {
 
 impl Worker {
     fn new(shared: Arc<Mutex<Snapshot>>, rx: Receiver<Command>, opts: &Options) -> Self {
-        let engine = Engine::new(Config {
+        let mut engine = Engine::new(Config {
             idle_timeout_ms: opts.idle_timeout_s * 1000,
             ..Config::default()
         });
+        engine.set_npc_names(opts.npc_names.clone());
         Self {
             shared,
             rx,
@@ -252,6 +262,7 @@ impl Worker {
             match cmd {
                 Command::Reset => self.engine.close(),
                 Command::Stop => self.stopped = true,
+                Command::NpcNames(names) => self.engine.set_npc_names(names),
             }
         }
         !self.stopped

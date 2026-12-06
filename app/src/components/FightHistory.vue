@@ -88,7 +88,11 @@ watch(target, () => {
   typing = window.setTimeout(() => load(), 250);
 });
 watch(period, () => load());
-onHistoryChange(() => load());
+onHistoryChange(async () => {
+  await load();
+  // a rename may have changed the open fight
+  if (selectedId.value !== null && !comparing.value) fight.value = await getFight(selectedId.value);
+});
 load();
 </script>
 

@@ -2,7 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Encounter, Engine};
+use std::collections::HashMap;
+
+use crate::{Encounter, Engine, Stats};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct EncounterSummary {
@@ -12,6 +14,12 @@ pub struct EncounterSummary {
     pub duration_s: f64,
     pub finished: bool,
     pub main_target: Option<String>,
+    /// Mob code of the main target when it's an NPC (for naming it).
+    #[serde(default)]
+    pub main_target_code: Option<u32>,
+    /// The main target is a player.
+    #[serde(default)]
+    pub pvp: bool,
     pub total_damage: u64,
     pub players: Vec<PlayerRow>,
     pub deaths: Vec<DeathRecord>,
@@ -22,6 +30,9 @@ pub struct PlayerRow {
     pub id: u32,
     pub name: String,
     pub is_self: bool,
+    /// In your party (from the game's party list). Always true for you.
+    #[serde(default)]
+    pub in_party: bool,
     pub damage: u64,
     pub dps: f64,
     /// Share of the party's damage, 0–1.
@@ -42,8 +53,20 @@ pub struct PlayerRow {
     pub overheal: u64,
     pub hps: f64,
     pub heals_given: Vec<HealTarget>,
+    /// New buffs cast on other party members.
+    #[serde(default)]
+    pub buffs_given: u64,
+    #[serde(default)]
+    pub buffs_given_to: Vec<BuffTarget>,
     pub damage_taken: u64,
     pub deaths: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BuffTarget {
+    pub id: u32,
+    pub name: String,
+    pub count: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -79,10 +102,15 @@ pub(crate) fn build(engine: &Engine, enc: &Encounter, finished: bool) -> Encount
     // at least one second, so a single hit doesn't produce absurd DPS
     let duration_s = ((enc.last_ms - enc.start_ms) as f64 / 1000.0).max(1.0);
     let total_damage: u64 = enc.stats.values().map(|s| s.damage).sum();
-    let mut players: Vec<PlayerRow> = enc
-        .stats
-        .iter()
-        .map(|(&id, s)| {
+    // party members are listed even before they do anything
+    let idle = Stats::default();
+    let mut rows: HashMap<u32, &Stats> = enc.stats.iter().map(|(&id, s)| (id, s)).collect();
+    for id in engine.party_members() {
+        rows.entry(id).or_insert(&idle);
+    }
+    let mut players: Vec<PlayerRow> = rows
+        .into_iter()
+        .map(|(id, s)| {
             let mut heals_given: Vec<HealTarget> = s
                 .heals_given
                 .iter()
@@ -94,10 +122,21 @@ pub(crate) fn build(engine: &Engine, enc: &Encounter, finished: bool) -> Encount
                 })
                 .collect();
             heals_given.sort_by(|a, b| b.effective.cmp(&a.effective).then(a.id.cmp(&b.id)));
+            let mut buffs_given_to: Vec<BuffTarget> = s
+                .buffs_given
+                .iter()
+                .map(|(&t, &n)| BuffTarget {
+                    id: t,
+                    name: engine.name(t),
+                    count: n,
+                })
+                .collect();
+            buffs_given_to.sort_by(|a, b| b.count.cmp(&a.count).then(a.id.cmp(&b.id)));
             PlayerRow {
                 id,
                 name: engine.name(id),
                 is_self: engine.self_id() == Some(id),
+                in_party: engine.in_party(id),
                 damage: s.damage,
                 dps: s.damage as f64 / duration_s,
                 share: rate(s.damage, total_damage),
@@ -116,6 +155,8 @@ pub(crate) fn build(engine: &Engine, enc: &Encounter, finished: bool) -> Encount
                 overheal: s.heal_raw - s.heal_effective,
                 hps: s.heal_effective as f64 / duration_s,
                 heals_given,
+                buffs_given: s.buffs_given.values().sum(),
+                buffs_given_to,
                 damage_taken: s.damage_taken,
                 deaths: s.deaths,
             }
@@ -127,18 +168,20 @@ pub(crate) fn build(engine: &Engine, enc: &Encounter, finished: bool) -> Encount
             .then(b.heal_effective.cmp(&a.heal_effective))
             .then(a.id.cmp(&b.id))
     });
-    let main_target = enc
+    let main = enc
         .enemy_damage
         .iter()
         .max_by_key(|(id, v)| (**v, std::cmp::Reverse(**id)))
-        .map(|(&id, _)| engine.name(id));
+        .map(|(&id, _)| id);
     EncounterSummary {
         id: enc.id,
         start_ms: enc.start_ms,
         end_ms: enc.last_ms,
         duration_s,
         finished,
-        main_target,
+        main_target: main.map(|id| engine.name(id)),
+        main_target_code: main.and_then(|id| engine.mob_code(id)),
+        pvp: main.is_some_and(|id| engine.is_player(id)),
         total_damage,
         players,
         deaths: enc.deaths.clone(),

@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS fights (
     party_size   INTEGER NOT NULL,
     deaths       INTEGER NOT NULL,
     self_dps     REAL,
-    data         TEXT    NOT NULL
+    data         TEXT    NOT NULL,
+    target_code  INTEGER
 );
 CREATE INDEX IF NOT EXISTS fights_start ON fights (start_ms);
 ";
@@ -111,6 +112,15 @@ impl Store {
 
     fn init(conn: Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA)?;
+        // files from before target codes were stored
+        let has_code: bool = conn.query_row(
+            "SELECT count(*) FROM pragma_table_info('fights') WHERE name = 'target_code'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_code {
+            conn.execute_batch("ALTER TABLE fights ADD COLUMN target_code INTEGER")?;
+        }
         Ok(Self { conn })
     }
 
@@ -119,8 +129,8 @@ impl Store {
         let self_dps = fight.players.iter().find(|p| p.is_self).map(|p| p.dps);
         self.conn.execute(
             "INSERT INTO fights
-                (start_ms, end_ms, duration_s, target, total_damage, party_size, deaths, self_dps, data)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                (start_ms, end_ms, duration_s, target, total_damage, party_size, deaths, self_dps, data, target_code)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 fight.start_ms,
                 fight.end_ms,
@@ -131,6 +141,7 @@ impl Store {
                 fight.deaths.len() as i64,
                 self_dps,
                 serde_json::to_string(fight)?,
+                fight.main_target_code,
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -189,6 +200,16 @@ impl Store {
         let mut fight: EncounterSummary = serde_json::from_str(&data)?;
         fight.id = id as u64;
         Ok(Some(fight))
+    }
+
+    /// Renames the target of every saved fight against this NPC (mob code); returns how
+    /// many fights changed.
+    pub fn rename_target(&self, mob_code: u32, name: &str) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE fights SET target = ?2, data = json_set(data, '$.main_target', ?2)
+             WHERE target_code = ?1",
+            params![mob_code, name],
+        )?)
     }
 
     /// Deletes these fights; returns how many existed.

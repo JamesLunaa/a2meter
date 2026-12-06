@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { num, pct, short } from "../format";
 import type { PlayerRow } from "../types";
 
-defineProps<{ players: PlayerRow[]; selected?: number | null }>();
+const props = defineProps<{ players: PlayerRow[]; selected?: number | null }>();
+// once the game's party list is known, players outside it are dimmed
+const partyKnown = computed(() => props.players.some((p) => p.in_party && !p.is_self));
 defineEmits<{ select: [id: number] }>();
 </script>
 
@@ -31,7 +34,8 @@ defineEmits<{ select: [id: number] }>();
         v-for="(p, i) in players"
         :key="p.id"
         class="share-row clickable"
-        :class="{ self: p.is_self, selected: p.id === selected }"
+        :class="{ self: p.is_self, selected: p.id === selected, outsider: partyKnown && !p.in_party }"
+        :title="partyKnown && !p.in_party ? 'Not in your party' : undefined"
         :style="{ '--share': `${(p.share * 100).toFixed(1)}%` }"
         @click="$emit('select', p.id)"
       >
@@ -55,6 +59,9 @@ defineEmits<{ select: [id: number] }>();
 </template>
 
 <style scoped>
+.outsider {
+  opacity: 0.55;
+}
 .bad {
   color: var(--bad);
 }

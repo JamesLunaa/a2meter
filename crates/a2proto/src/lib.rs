@@ -1,13 +1,19 @@
 //! Aion 2 game protocol (see docs/PROTOCOL.md): framing, LZ4 envelopes and the
 //! message decoders the meter needs. Pure functions, no I/O.
 
+pub mod effects;
 pub mod frame;
 pub mod messages;
+pub mod npc;
+pub mod party;
 pub mod varint;
 pub mod wire;
 
+pub use effects::{Effect, Effects};
 pub use frame::{Framer, Header};
 pub use messages::{CombatToggle, Damage, Death, Identity, Outcome, Points, Tick};
+pub use npc::NpcSpawn;
+pub use party::PartyMember;
 
 use messages::opcode;
 
@@ -23,7 +29,16 @@ pub enum Message {
     CombatToggle(CombatToggle),
     OwnIdentity(Identity),
     OtherIdentity(Identity),
-    /// A v1 opcode whose body didn't match the expected layout.
+    NpcSpawn(NpcSpawn),
+    /// An NPC left view.
+    NpcDespawn {
+        actor: u32,
+    },
+    Effects(Effects),
+    /// The whole party (members that aren't nearby have actor 0).
+    PartyList(Vec<PartyMember>),
+    PartyMemberAdded(PartyMember),
+    /// A known opcode whose body didn't match the expected layout.
     Malformed {
         opcode: u16,
     },
@@ -60,6 +75,12 @@ fn decode_body(op: u16, body: &[u8]) -> Message {
         opcode::COMBAT_TOGGLE => messages::combat_toggle(body).map(Message::CombatToggle),
         opcode::OWN_IDENTITY => messages::own_identity(body).map(Message::OwnIdentity),
         opcode::OTHER_IDENTITY => messages::other_identity(body).map(Message::OtherIdentity),
+        opcode::NPC_SPAWN => npc::spawn(body).map(Message::NpcSpawn),
+        opcode::NPC_DESPAWN => npc::despawn(body).map(|actor| Message::NpcDespawn { actor }),
+        opcode::EFFECTS => effects::list(body).map(Message::Effects),
+        opcode::EFFECT => effects::single(body).map(Message::Effects),
+        opcode::PARTY_LIST => party::list(body).map(Message::PartyList),
+        opcode::PARTY_MEMBER_ADDED => party::added(body).map(Message::PartyMemberAdded),
         _ => return Message::Other { opcode: op },
     };
     parsed.unwrap_or(Message::Malformed { opcode: op })

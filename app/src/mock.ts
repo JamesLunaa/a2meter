@@ -23,6 +23,7 @@ export function encounter(id: number, start: number, seconds: number, finished: 
       id: r.id,
       name: r.name,
       is_self: r.self,
+      in_party: true,
       damage,
       dps,
       share: 0,
@@ -45,6 +46,8 @@ export function encounter(id: number, start: number, seconds: number, finished: 
         { id: 2, name: "Morrow", effective: Math.round(heal * 0.3) },
         { id: 3, name: "Brannoc", effective: Math.round(heal * 0.2) },
       ] : [],
+      buffs_given: r.heal ? Math.round(seconds / 8) : 0,
+      buffs_given_to: r.heal ? [{ id: 1, name: "Kaelith", count: Math.round(seconds / 8) }] : [],
       damage_taken: Math.round(seconds * (r.id === 2 ? 900 : 350)),
       deaths: r.id === 3 && seconds > 40 ? 1 : 0,
     };
@@ -59,6 +62,8 @@ export function encounter(id: number, start: number, seconds: number, finished: 
     duration_s: seconds,
     finished,
     main_target: "Vorgath the Unbound",
+    main_target_code: 2400900,
+    pvp: false,
     total_damage: total,
     players,
     deaths: seconds > 40 ? [{

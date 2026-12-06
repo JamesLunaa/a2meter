@@ -10,13 +10,18 @@
 //!   at the amount. Without any HP change the heal was all overheal.
 //! - An encounter starts at the first damage between allies and enemies and ends after an idle
 //!   timeout, or when combat ends for its main target.
+//! - Party members (from the party list) are always allies and are listed in every encounter.
+//! - Summons and pets act for their owner (from the NPC spawn).
+//! - NPCs are named by mob code: a user-given name, else "NPC <code>".
+//! - Buffs given: new effects a player casts on another ally player during an encounter
+//!   (permanent auras excluded).
 
 mod summary;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use a2proto::{Damage, Message, Outcome};
-pub use summary::{DeathRecord, EncounterSummary, HealTarget, HitRecord, PlayerRow};
+use a2proto::{Damage, Effects, Message, Outcome, PartyMember};
+pub use summary::{BuffTarget, DeathRecord, EncounterSummary, HealTarget, HitRecord, PlayerRow};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -42,6 +47,8 @@ impl Default for Config {
 struct Actor {
     name: Option<String>,
     player: bool,
+    mob_code: Option<u32>,
+    owner: Option<u32>,
 }
 
 /// Per-ally stats inside one encounter.
@@ -62,6 +69,7 @@ pub(crate) struct Stats {
     pub heal_raw: u64,
     pub heal_effective: u64,
     pub heals_given: HashMap<u32, u64>,
+    pub buffs_given: HashMap<u32, u64>,
     pub damage_taken: u64,
     pub deaths: u64,
 }
@@ -109,6 +117,12 @@ pub struct Engine {
     pending_heals: HashMap<u32, Vec<PendingHeal>>,
     unclaimed_rise: HashMap<u32, HpRise>,
     recent_hits: HashMap<u32, VecDeque<HitRecord>>,
+    /// Party members nearby (actor ids), from the latest party list.
+    party: HashSet<u32>,
+    /// User-given NPC names by mob code.
+    npc_names: HashMap<u32, String>,
+    /// Effect instances currently on each actor (to spot new buffs).
+    effects: HashMap<u32, HashSet<u32>>,
     current: Option<Encounter>,
     finished: Vec<EncounterSummary>,
     next_id: u64,
@@ -128,6 +142,9 @@ impl Engine {
             pending_heals: HashMap::new(),
             unclaimed_rise: HashMap::new(),
             recent_hits: HashMap::new(),
+            party: HashSet::new(),
+            npc_names: HashMap::new(),
+            effects: HashMap::new(),
             current: None,
             finished: Vec::new(),
             next_id: 1,
@@ -139,10 +156,65 @@ impl Engine {
     }
 
     pub fn name(&self, id: u32) -> String {
-        self.actors
-            .get(&id)
-            .and_then(|a| a.name.clone())
-            .unwrap_or_else(|| format!("#{id}"))
+        let Some(a) = self.actors.get(&id) else {
+            return format!("#{id}");
+        };
+        if let Some(name) = &a.name {
+            return name.clone();
+        }
+        match a.mob_code {
+            Some(code) => self
+                .npc_names
+                .get(&code)
+                .cloned()
+                .unwrap_or_else(|| format!("NPC {code}")),
+            None => format!("#{id}"),
+        }
+    }
+
+    /// The mob code of an NPC, if its spawn was seen.
+    pub fn mob_code(&self, id: u32) -> Option<u32> {
+        self.actors.get(&id).and_then(|a| a.mob_code)
+    }
+
+    /// Whether `id` is in your party (or is you).
+    pub fn in_party(&self, id: u32) -> bool {
+        self.party.contains(&id) || self.self_id == Some(id)
+    }
+
+    pub(crate) fn party_members(&self) -> impl Iterator<Item = u32> + '_ {
+        self.party.iter().copied()
+    }
+
+    pub fn is_player(&self, id: u32) -> bool {
+        self.actors.get(&id).is_some_and(|a| a.player)
+    }
+
+    /// Replaces the user-given NPC names (mob code → name), relabeling finished fights too.
+    pub fn set_npc_names(&mut self, names: HashMap<u32, String>) {
+        for f in &mut self.finished {
+            if let Some(code) = f.main_target_code {
+                f.main_target = Some(
+                    names
+                        .get(&code)
+                        .cloned()
+                        .unwrap_or_else(|| format!("NPC {code}")),
+                );
+            }
+        }
+        self.npc_names = names;
+    }
+
+    /// The player (or NPC) a summon ultimately belongs to; the actor itself otherwise.
+    fn owner_of(&self, id: u32) -> u32 {
+        let mut id = id;
+        for _ in 0..4 {
+            match self.actors.get(&id).and_then(|a| a.owner) {
+                Some(owner) if owner != id => id = owner,
+                _ => break,
+            }
+        }
+        id
     }
 
     /// Finished encounters, oldest first.
@@ -202,9 +274,31 @@ impl Engine {
             Message::Damage(d) => self.on_damage(at, d),
             Message::Tick(t) => {
                 if !t.is_attempt() && t.is_amount_mode() && t.value() > 0 {
-                    self.on_amount(at, t.attacker(), t.target, t.value(), None);
+                    let attacker = self.owner_of(t.attacker());
+                    self.on_amount(at, attacker, t.target, t.value(), None);
                 }
             }
+            Message::NpcSpawn(s) => {
+                let a = self.actors.entry(s.actor).or_default();
+                *a = Actor {
+                    mob_code: Some(s.mob_code),
+                    owner: s.owner,
+                    ..Actor::default()
+                };
+                self.hp.insert(s.actor, s.hp as i64);
+            }
+            Message::NpcDespawn { actor } => {
+                if self.actors.get(actor).is_some_and(|a| a.mob_code.is_some()) {
+                    // keep the code for naming, forget the owner (ids get reused)
+                    if let Some(a) = self.actors.get_mut(actor) {
+                        a.owner = None;
+                    }
+                }
+                self.effects.remove(actor);
+            }
+            Message::PartyList(members) => self.on_party(members, true),
+            Message::PartyMemberAdded(m) => self.on_party(std::slice::from_ref(m), false),
+            Message::Effects(e) => self.on_effects(at, e),
             Message::Death(d) => {
                 let killer = (d.killer > 0).then_some(d.killer);
                 if killer
@@ -236,8 +330,69 @@ impl Engine {
         a.player |= player;
     }
 
-    fn is_player(&self, id: u32) -> bool {
-        self.actors.get(&id).is_some_and(|a| a.player)
+    fn on_party(&mut self, members: &[PartyMember], whole_list: bool) {
+        if whole_list {
+            self.party.clear();
+        }
+        for m in members {
+            if m.actor == 0 {
+                continue; // not nearby: no actor id to match combat events with
+            }
+            self.set_name(m.actor, &m.nickname, true);
+            if self.self_id != Some(m.actor) {
+                self.party.insert(m.actor);
+            }
+            self.allies.insert(m.actor);
+            self.enemies.remove(&m.actor);
+        }
+    }
+
+    fn on_effects(&mut self, at: i64, e: &Effects) {
+        let seen = self.effects.entry(e.target).or_default();
+        let mut new = Vec::new();
+        if e.single {
+            for fx in &e.effects {
+                if fx.removing {
+                    seen.remove(&fx.instance);
+                } else if seen.insert(fx.instance) {
+                    new.push(fx.clone());
+                }
+            }
+        } else {
+            let now: HashSet<u32> = e
+                .effects
+                .iter()
+                .filter(|fx| !fx.removing)
+                .map(|fx| fx.instance)
+                .collect();
+            new = e
+                .effects
+                .iter()
+                .filter(|fx| !fx.removing && !seen.contains(&fx.instance))
+                .cloned()
+                .collect();
+            *seen = now;
+        }
+        for fx in new {
+            let Some(caster) = fx.caster.map(|c| self.owner_of(c)) else {
+                continue;
+            };
+            let target = e.target;
+            let counts = caster != target
+                && fx.duration_ms > 0
+                && self.allies.contains(&caster)
+                && self.allies.contains(&target)
+                && (self.is_player(target) || self.party.contains(&target));
+            if !counts {
+                continue;
+            }
+            // count without extending the fight: buffs alone aren't combat
+            if let Some(enc) = self.current.as_mut() {
+                let s = enc.stats.entry(caster).or_default();
+                s.first_ms.get_or_insert(at);
+                *s.buffs_given.entry(target).or_default() += 1;
+            }
+        }
     }
 
     /// Before anything is known, pick a starting ally so classification can begin.
@@ -253,6 +408,17 @@ impl Engine {
     }
 
     fn on_damage(&mut self, at: i64, d: &Damage) {
+        let owner = self.owner_of(d.source);
+        let owned;
+        let d = if owner == d.source {
+            d
+        } else {
+            owned = Damage {
+                source: owner,
+                ..d.clone()
+            };
+            &owned
+        };
         if d.drain_heal > 0 {
             self.add_heal_candidate(at, d.source, d.source, d.drain_heal);
         }
@@ -412,7 +578,10 @@ impl Engine {
                     let effective = h.amount.min(rise);
                     rise -= effective;
                     self.credit_heal(at, h.source, actor, h.amount, effective);
-                } else if drop > 0 && !self.allies.contains(&h.source) {
+                } else if drop > 0
+                    && !self.allies.contains(&h.source)
+                    && !self.party.contains(&h.source)
+                {
                     // an unknown source that lowered an ally's HP is an enemy
                     drop = drop.saturating_sub(h.amount);
                     self.enemies.insert(h.source);
