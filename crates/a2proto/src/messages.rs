@@ -75,9 +75,10 @@ impl Damage {
         }
     }
 
-    /// Main amount plus additional hits.
+    /// Damage dealt. The additional hits are already part of it (the target's HP drops by
+    /// the main amount only), so they're never added on top.
     pub fn total(&self) -> u64 {
-        self.amount.unwrap_or(0) + self.additional_hits.iter().sum::<u64>()
+        self.amount.unwrap_or(0)
     }
 
     pub fn is_critical(&self) -> bool {

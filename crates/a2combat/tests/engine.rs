@@ -110,6 +110,19 @@ fn damage_share_and_hit_rates() {
 }
 
 #[test]
+fn additional_hits_are_not_added_to_damage() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    let mut multi = hit(ME, MOB, Some(6_094), 3, 0, 0);
+    if let Message::Damage(d) = &mut multi {
+        d.additional_hits = vec![135, 135, 135];
+    }
+    e.handle(1_000, &multi);
+    let s = &finish(e)[0];
+    assert_eq!((s.total_damage, row(s, "Me").hits), (6_094, 1));
+}
+
+#[test]
 fn idle_timeout_splits_encounters() {
     let mut e = Engine::new(Config::default());
     me(&mut e);

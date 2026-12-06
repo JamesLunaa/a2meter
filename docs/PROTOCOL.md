@@ -10,13 +10,13 @@ Status tags:
 Notation: `varint` = unsigned LEB128 (7 bits per byte, low bits first, high bit = continue), at most 32 bits unless noted as `varint64`. `u16`/`u32`/`i32`/`i64` are **little-endian** fixed-width integers. `bools` are packed: a byte is read when the first bool is needed, then its bits are used from bit 0 upward for the following bools. `string` = varint byte length + UTF-8 bytes (may end in a NUL).
 
 ## Capture
-- Transport: plain TCP between the game client (`AION2.exe`) and the game server. *(unverified)*
-- The game's connections are found from the Windows TCP table (connections owned by the `AION2.exe` process); the capture filter is limited to those servers. *(unverified)*
+- Transport: plain TCP between the game client (`AION2.exe`) and the game server. *(confirmed)*
+- The game's connections are found from the Windows TCP table (connections owned by the `AION2.exe` process); the capture filter is limited to those servers. *(confirmed)*
 - TCP reassembly: ordinary sequence-number ordering; after ~3 s waiting for a lost segment, skip the gap and resynchronize. *(unverified)*
 
 ## Encryption / compression
-- **Not encrypted.** *(unverified)*
-- **LZ4 compressed envelopes** carry batches of normal messages (see below). *(unverified)*
+- **Not encrypted.** *(confirmed)*
+- **LZ4 compressed envelopes** carry batches of normal messages (see below). *(confirmed)*
 
 ## Framing
 Each message (both directions):
@@ -28,22 +28,22 @@ Each message (both directions):
 | opcode | 2 bytes, **big-endian** | written below as `0xHHLL` = bytes `HH LL` |
 | body | — | per opcode |
 
-*(unverified)*. Note: our `a2 frames` tool does not try the "−4" adjustment yet.
+*(confirmed)*. Note: our `a2 frames` tool does not try the "−4" adjustment yet.
 
 ### Compressed envelope (opcode bytes `FF FF`)
-`[length][flag?][FF FF][u32 uncompressed size][raw LZ4 block]`. The decompressed buffer holds one or more complete messages, each framed exactly as above (including the −4 rule). Uncompressed size ≤ 2 MB. *(unverified)*
+`[length][flag?][FF FF][u32 uncompressed size][raw LZ4 block]`. The decompressed buffer holds one or more complete messages, each framed exactly as above (including the −4 rule). Uncompressed size ≤ 2 MB. *(confirmed)*
 
 ## Opcodes (server → client)
 | Opcode | Meaning | Status |
 |---|---|---|
-| `0x0438` | damage / healing / avoidance event (direct hits) | unverified |
+| `0x0438` | damage / healing / avoidance event (direct hits) | confirmed |
 | `0x0538` | periodic effect tick (damage over time, heal over time) | unverified |
-| `0x008D` | resource points for an actor (HP, max HP, MP, SP, rage) | unverified |
+| `0x008D` | resource points for an actor (HP, max HP, MP, SP, rage) | confirmed |
 | `0x048D` | death: dead actor + killer | unverified |
-| `0x218D` | combat start/end toggle for a target (+ optional enrage time) | unverified |
+| `0x218D` | combat start/end toggle for a target (+ optional enrage time) | confirmed |
 | `0x4136` | NPC spawn (mob id, code, HP) | unverified |
 | `0x4236` | NPC left view / despawn | unverified |
-| `0x3336` | own character identity (actor id, nickname, server, class) | unverified |
+| `0x3336` | own character identity (actor id, nickname, server, class) | confirmed |
 | `0x4536` | other player identity (actor id, nickname) | unverified |
 | `0x0092`, `0x0D92`, `0x0297`, `0x0B97` | party member list / profiles / summaries | unverified (layouts not yet read) |
 | `0x2A38`, `0x2B38` | buffs (live buff state) | unverified (not needed for v1) |
@@ -64,10 +64,10 @@ Body fields in order. `F` is the u16 field-presence mask.
 | 9 | skill effect id | u32 | always |
 | 10 | sequence | u32 | always |
 | 11 | (unknown) | varint | always |
-| 12 | **damage amount** | varint64 | `F & 0x0004` |
+| 12 | **damage amount** (the whole hit, additional hits included) | varint64 | `F & 0x0004` |
 | 13 | (unknown) | u32 | `F & 0x0008` |
 | 14 | 1 bool → special bit 7 | bool | `F & 0x0010` |
-| 15 | additional hits: count + count × varint64 | | `F & 0x0020` |
+| 15 | additional hits ("multi-hit"): count + count × varint64; **not** extra damage | | `F & 0x0020` |
 | 16 | count + count × 4 bytes | | `F & 0x0040` |
 | 17 | (unknown) | u8 | `F & 0x0080` |
 | 18 | count + count × 4 bytes | | `F & 0x0100` |
@@ -85,16 +85,19 @@ Bool packing matters here: the 7th bool in field 8 is bit 6 of the **same** byte
 ### Hit types and special bits
 | Meter stat | Rule |
 |---|---|
-| critical | hit type == 3 |
-| back attack | position == 1 (front == 2) |
+| critical | hit type == 3 *(confirmed)* |
+| back attack | position == 1 (front == 2) *(front confirmed, back unverified)* |
 | block | special bit `0x01` (a parry also counts as a block: bits `0x01 | 0x02`) |
 | parry | special bit `0x02` |
-| perfect | special bit `0x04` |
-| double damage ("crush") | special bit `0x08` |
+| perfect | special bit `0x04` *(confirmed)* |
+| double damage ("crush") | special bit `0x08` *(confirmed)* |
 | perfect block | special bit `0x40` |
 | evade / miss | no damage field (`F & 4 == 0`), hit type == 1, and none of special bits `0x01`, `0x02`, `0x10`. A message with no damage, hit type ≠ 1 and none of those bits carries nothing for the meter. |
+| multi-hit | field 15 (additional hits) present *(confirmed)* |
 
-*(unverified)*
+Rows without a tag are *(unverified)*.
+
+**Check, 2026-12-06** (solo, training dummy, 146 hits): the sum of field 12 matched the reference meter's total exactly (2,029,228), as did crits (104), perfects (54), double damage (10), multi-hits (93) and front hits (146). The dummy's HP drops track field 12 alone, so the additional hits are a breakdown of the main amount, not extra damage. Self heals (amounts on events from self to self, credited through HP) matched exactly (23,096).
 
 ### Heals in `0x0438`
 Whether an event restores HP could be decided from its **skill effect id**, but that needs a list of heal effects. **Our approach:** don't depend on such a list. Credit a heal to its source when the target's HP (from `0x008D`) rises right after the event, capped at the actual HP gained. That also gives **effective** healing (no overheal). The drain/regeneration fields (20, 21) and restoration HP (field 8) are extra heal amounts to verify. *(our design; field meanings unverified)*

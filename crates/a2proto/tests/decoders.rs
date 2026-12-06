@@ -95,7 +95,7 @@ fn damage_additional_hits_and_heals() {
     );
     let d = messages::damage(&body).unwrap();
     assert_eq!(d.additional_hits, vec![50, 25]);
-    assert_eq!(d.total(), 175);
+    assert_eq!(d.total(), 100);
     assert_eq!((d.loop_value, d.drain_heal, d.regen_heal), (9, 30, 7));
 }
 
@@ -128,7 +128,7 @@ fn damage_every_optional_field() {
         },
     );
     let d = messages::damage(&body).expect("all optional fields");
-    assert_eq!(d.total(), 1010);
+    assert_eq!((d.total(), d.additional_hits.clone()), (999, vec![11]));
     assert_eq!((d.drain_heal, d.regen_heal), (1, 2));
 }
 
