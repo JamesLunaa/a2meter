@@ -1,0 +1,539 @@
+//! Combat engine. Feed it decoded messages in time order with [`Engine::handle`]; read the
+//! live encounter with [`Engine::current`] and finished ones with [`Engine::finished`].
+//!
+//! Rules (see ARCHITECTURE.md):
+//! - Allies are you, plus actors that hit the same enemies as you, plus actors whose amounts
+//!   raise an ally's HP (healers). Enemies are actors that allies damage or that lower an
+//!   ally's HP.
+//! - Amounts from a non-enemy to an ally are heal candidates. The target's next HP update
+//!   decides: HP gained (plus damage taken meanwhile) is credited as effective healing, capped
+//!   at the amount. Without any HP change the heal was all overheal.
+//! - An encounter starts at the first damage between allies and enemies and ends after an idle
+//!   timeout, or when combat ends for its main target.
+
+mod summary;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use a2proto::{Damage, Message, Outcome};
+pub use summary::{DeathRecord, EncounterSummary, HealTarget, HitRecord, PlayerRow};
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// Encounter ends after this long without combat events.
+    pub idle_timeout_ms: i64,
+    /// How far apart a heal event and the HP update confirming it may be.
+    pub heal_window_ms: i64,
+    /// Hits kept per actor for "what killed them".
+    pub recent_hits: usize,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            idle_timeout_ms: 10_000,
+            heal_window_ms: 1_500,
+            recent_hits: 5,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct Actor {
+    name: Option<String>,
+    player: bool,
+}
+
+/// Per-ally stats inside one encounter.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Stats {
+    pub damage: u64,
+    pub first_ms: Option<i64>,
+    pub last_ms: i64,
+    pub attempts: u64,
+    pub hits: u64,
+    pub critical: u64,
+    pub back: u64,
+    pub perfect: u64,
+    pub double: u64,
+    pub blocked: u64,
+    pub parried: u64,
+    pub evaded: u64,
+    pub heal_raw: u64,
+    pub heal_effective: u64,
+    pub heals_given: HashMap<u32, u64>,
+    pub damage_taken: u64,
+    pub deaths: u64,
+}
+
+impl Stats {
+    fn touch(&mut self, at: i64) {
+        self.first_ms.get_or_insert(at);
+        self.last_ms = self.last_ms.max(at);
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Encounter {
+    pub id: u64,
+    pub start_ms: i64,
+    pub last_ms: i64,
+    pub stats: HashMap<u32, Stats>,
+    pub enemy_damage: HashMap<u32, u64>,
+    pub deaths: Vec<DeathRecord>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingHeal {
+    source: u32,
+    amount: u64,
+    at: i64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct HpRise {
+    amount: u64,
+    at: i64,
+}
+
+pub struct Engine {
+    cfg: Config,
+    actors: HashMap<u32, Actor>,
+    self_id: Option<u32>,
+    allies: HashSet<u32>,
+    enemies: HashSet<u32>,
+    hp: HashMap<u32, i64>,
+    dead: HashSet<u32>,
+    /// Damage an actor took since its last HP update (added back when measuring heals).
+    damage_since_hp: HashMap<u32, u64>,
+    pending_heals: HashMap<u32, Vec<PendingHeal>>,
+    unclaimed_rise: HashMap<u32, HpRise>,
+    recent_hits: HashMap<u32, VecDeque<HitRecord>>,
+    current: Option<Encounter>,
+    finished: Vec<EncounterSummary>,
+    next_id: u64,
+}
+
+impl Engine {
+    pub fn new(cfg: Config) -> Self {
+        Self {
+            cfg,
+            actors: HashMap::new(),
+            self_id: None,
+            allies: HashSet::new(),
+            enemies: HashSet::new(),
+            hp: HashMap::new(),
+            dead: HashSet::new(),
+            damage_since_hp: HashMap::new(),
+            pending_heals: HashMap::new(),
+            unclaimed_rise: HashMap::new(),
+            recent_hits: HashMap::new(),
+            current: None,
+            finished: Vec::new(),
+            next_id: 1,
+        }
+    }
+
+    pub fn self_id(&self) -> Option<u32> {
+        self.self_id
+    }
+
+    pub fn name(&self, id: u32) -> String {
+        self.actors
+            .get(&id)
+            .and_then(|a| a.name.clone())
+            .unwrap_or_else(|| format!("#{id}"))
+    }
+
+    /// Finished encounters, oldest first.
+    pub fn finished(&self) -> &[EncounterSummary] {
+        &self.finished
+    }
+
+    /// The running encounter, if any.
+    pub fn current(&self) -> Option<EncounterSummary> {
+        self.current
+            .as_ref()
+            .map(|e| summary::build(self, e, false))
+    }
+
+    /// Closes the running encounter if it has been idle long enough (call periodically when live).
+    pub fn tick(&mut self, now_ms: i64) {
+        self.expire_heals(now_ms);
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|e| now_ms - e.last_ms > self.cfg.idle_timeout_ms)
+        {
+            self.close();
+        }
+    }
+
+    /// Ends the running encounter now (e.g. on a reset hotkey or at the end of a replay).
+    pub fn close(&mut self) {
+        let now = self.current.as_ref().map(|e| e.last_ms);
+        if let Some(now) = now {
+            self.expire_heals(now + self.cfg.heal_window_ms + 1);
+        }
+        if let Some(enc) = self.current.take()
+            && !enc.stats.is_empty()
+        {
+            let s = summary::build(self, &enc, true);
+            self.finished.push(s);
+        }
+        self.enemies.clear();
+    }
+
+    pub fn handle(&mut self, at: i64, msg: &Message) {
+        self.tick(at);
+        match msg {
+            Message::OwnIdentity(id) => {
+                self.set_name(id.actor, &id.nickname, true);
+                self.self_id = Some(id.actor);
+                self.allies.insert(id.actor);
+                self.enemies.remove(&id.actor);
+            }
+            Message::OtherIdentity(id) => self.set_name(id.actor, &id.nickname, true),
+            Message::Points(p) => {
+                if let Some(hp) = p.hp {
+                    self.on_hp(at, p.actor, hp);
+                }
+            }
+            Message::Damage(d) => self.on_damage(at, d),
+            Message::Tick(t) => {
+                if !t.is_attempt() && t.is_amount_mode() && t.value() > 0 {
+                    self.on_amount(at, t.attacker(), t.target, t.value(), None);
+                }
+            }
+            Message::Death(d) => {
+                let killer = (d.killer > 0).then_some(d.killer);
+                if killer
+                    .is_some_and(|k| self.actors.get(&k).and_then(|a| a.name.as_ref()).is_none())
+                    && !d.name.is_empty()
+                {
+                    self.set_name(d.killer, &d.name, false);
+                }
+                self.on_death(at, d.dead, killer);
+            }
+            Message::CombatToggle(t) => {
+                let main = self.current.as_ref().and_then(|e| {
+                    e.enemy_damage
+                        .iter()
+                        .max_by_key(|(_, v)| **v)
+                        .map(|(k, _)| *k)
+                });
+                if t.ended && main == Some(t.target) {
+                    self.close();
+                }
+            }
+            Message::Malformed { .. } | Message::Other { .. } => {}
+        }
+    }
+
+    fn set_name(&mut self, id: u32, name: &str, player: bool) {
+        let a = self.actors.entry(id).or_default();
+        a.name = Some(name.to_owned());
+        a.player |= player;
+    }
+
+    fn is_player(&self, id: u32) -> bool {
+        self.actors.get(&id).is_some_and(|a| a.player)
+    }
+
+    /// Before anything is known, pick a starting ally so classification can begin.
+    fn seed(&mut self, source: u32) {
+        if !self.allies.is_empty() {
+            return;
+        }
+        if let Some(me) = self.self_id {
+            self.allies.insert(me);
+        } else if self.is_player(source) || !self.actors.values().any(|a| a.player) {
+            self.allies.insert(source);
+        }
+    }
+
+    fn on_damage(&mut self, at: i64, d: &Damage) {
+        if d.drain_heal > 0 {
+            self.add_heal_candidate(at, d.source, d.source, d.drain_heal);
+        }
+        if d.regen_heal > 0 {
+            self.add_heal_candidate(at, d.source, d.source, d.regen_heal);
+        }
+        match d.outcome() {
+            Outcome::Nothing => {}
+            Outcome::Evaded => {
+                if self.allies.contains(&d.source) && !self.allies.contains(&d.target) {
+                    self.enemies.insert(d.target);
+                    let s = self.stats(at, d.source);
+                    s.attempts += 1;
+                    s.evaded += 1;
+                }
+            }
+            Outcome::Hit => self.on_amount(at, d.source, d.target, d.total(), Some(d)),
+        }
+    }
+
+    fn on_amount(&mut self, at: i64, source: u32, target: u32, amount: u64, hit: Option<&Damage>) {
+        self.seed(source);
+        let src_ally = self.allies.contains(&source);
+        let src_enemy = self.enemies.contains(&source);
+        let dst_ally = self.allies.contains(&target);
+        let dst_enemy = self.enemies.contains(&target);
+
+        if src_ally && !dst_ally {
+            self.damage_dealt(at, source, target, amount, hit);
+        } else if !src_enemy && dst_enemy {
+            // hits the same enemies as us
+            self.allies.insert(source);
+            self.damage_dealt(at, source, target, amount, hit);
+        } else if src_enemy && !dst_enemy {
+            self.allies.insert(target);
+            self.damage_taken(at, source, target, amount);
+        } else if dst_ally || source == target {
+            // ally→ally or unknown→ally: heal or damage, decided by the target's HP
+            if source == target && !dst_ally {
+                return;
+            }
+            self.add_heal_candidate(at, source, target, amount);
+        }
+    }
+
+    fn damage_dealt(
+        &mut self,
+        at: i64,
+        source: u32,
+        target: u32,
+        amount: u64,
+        hit: Option<&Damage>,
+    ) {
+        self.enemies.insert(target);
+        self.push_hit(at, source, target, amount);
+        let enc = self.encounter(at);
+        *enc.enemy_damage.entry(target).or_default() += amount;
+        let s = self.stats(at, source);
+        s.damage += amount;
+        if let Some(d) = hit {
+            s.attempts += 1;
+            s.hits += 1;
+            s.critical += u64::from(d.is_critical());
+            s.back += u64::from(d.is_back());
+            s.perfect += u64::from(d.has(a2proto::messages::special::PERFECT));
+            s.double += u64::from(d.has(a2proto::messages::special::DOUBLE));
+            s.blocked += u64::from(d.has(a2proto::messages::special::BLOCK));
+            s.parried += u64::from(d.has(a2proto::messages::special::PARRY));
+        }
+    }
+
+    fn damage_taken(&mut self, at: i64, source: u32, target: u32, amount: u64) {
+        *self.damage_since_hp.entry(target).or_default() += amount;
+        self.record_taken(at, source, target, amount);
+    }
+
+    /// Damage taken that an HP update already accounts for.
+    fn record_taken(&mut self, at: i64, source: u32, target: u32, amount: u64) {
+        self.push_hit(at, source, target, amount);
+        self.encounter(at);
+        self.stats(at, target).damage_taken += amount;
+    }
+
+    fn push_hit(&mut self, at: i64, source: u32, target: u32, amount: u64) {
+        let keep = self.cfg.recent_hits;
+        let q = self.recent_hits.entry(target).or_default();
+        q.push_back(HitRecord {
+            at_ms: at,
+            source,
+            source_name: String::new(),
+            amount,
+        });
+        while q.len() > keep {
+            q.pop_front();
+        }
+    }
+
+    fn encounter(&mut self, at: i64) -> &mut Encounter {
+        let id = self.next_id;
+        let enc = self.current.get_or_insert_with(|| Encounter {
+            id,
+            start_ms: at,
+            last_ms: at,
+            stats: HashMap::new(),
+            enemy_damage: HashMap::new(),
+            deaths: Vec::new(),
+        });
+        if enc.id == id {
+            self.next_id = id + 1;
+        }
+        enc.last_ms = enc.last_ms.max(at);
+        enc
+    }
+
+    fn stats(&mut self, at: i64, actor: u32) -> &mut Stats {
+        let s = self.encounter(at).stats.entry(actor).or_default();
+        s.touch(at);
+        s
+    }
+
+    // ---- healing ----
+
+    fn add_heal_candidate(&mut self, at: i64, source: u32, target: u32, amount: u64) {
+        if let Some(rise) = self.unclaimed_rise.get_mut(&target)
+            && at - rise.at <= self.cfg.heal_window_ms
+            && rise.amount > 0
+        {
+            let effective = amount.min(rise.amount);
+            rise.amount -= effective;
+            self.credit_heal(at, source, target, amount, effective);
+            return;
+        }
+        self.pending_heals
+            .entry(target)
+            .or_default()
+            .push(PendingHeal { source, amount, at });
+    }
+
+    fn on_hp(&mut self, at: i64, actor: u32, hp: i64) {
+        let old = self.hp.insert(actor, hp);
+        let taken = self.damage_since_hp.remove(&actor).unwrap_or(0) as i64;
+        let pending = self.pending_heals.remove(&actor).unwrap_or_default();
+        let window = self.cfg.heal_window_ms;
+        let (fresh, stale): (Vec<_>, Vec<_>) =
+            pending.into_iter().partition(|h| at - h.at <= window);
+        for h in stale {
+            self.resolve_unconfirmed(h, actor);
+        }
+
+        if let Some(old) = old {
+            // HP change not explained by damage we already know about
+            let change = hp - old + taken;
+            let mut rise = change.max(0) as u64;
+            let mut drop = (-change).max(0) as u64;
+            for h in fresh {
+                if rise > 0 {
+                    let effective = h.amount.min(rise);
+                    rise -= effective;
+                    self.credit_heal(at, h.source, actor, h.amount, effective);
+                } else if drop > 0 && !self.allies.contains(&h.source) {
+                    // an unknown source that lowered an ally's HP is an enemy
+                    drop = drop.saturating_sub(h.amount);
+                    self.enemies.insert(h.source);
+                    self.record_taken(at, h.source, actor, h.amount);
+                } else if self.allies.contains(&h.source) || self.is_player(h.source) {
+                    self.credit_heal(at, h.source, actor, h.amount, 0); // target was full: overheal
+                }
+                // otherwise: no HP change from an unknown non-player; can't tell
+            }
+            if rise > 0 {
+                self.unclaimed_rise
+                    .insert(actor, HpRise { amount: rise, at });
+            }
+        } else {
+            for h in fresh {
+                self.resolve_unconfirmed(h, actor);
+            }
+        }
+
+        if hp <= 0 && self.allies.contains(&actor) && !self.dead.contains(&actor) {
+            let killer = self
+                .recent_hits
+                .get(&actor)
+                .and_then(|q| q.back())
+                .map(|h| h.source);
+            self.on_death(at, actor, killer);
+        } else if hp > 0 {
+            self.dead.remove(&actor);
+        }
+    }
+
+    /// A heal candidate no HP update confirmed.
+    fn resolve_unconfirmed(&mut self, h: PendingHeal, target: u32) {
+        if !self.allies.contains(&h.source) && !self.is_player(h.source) {
+            return; // can't tell heal from damage
+        }
+        // target HP known and unchanged → all overheal; never seen → trust the amount
+        let effective = if self.hp.contains_key(&target) {
+            0
+        } else {
+            h.amount
+        };
+        self.credit_heal(h.at, h.source, target, h.amount, effective);
+    }
+
+    fn expire_heals(&mut self, now: i64) {
+        let window = self.cfg.heal_window_ms;
+        let targets: Vec<u32> = self.pending_heals.keys().copied().collect();
+        for target in targets {
+            let list = self.pending_heals.remove(&target).unwrap_or_default();
+            let (keep, old): (Vec<_>, Vec<_>) =
+                list.into_iter().partition(|h| now - h.at <= window);
+            for h in old {
+                self.resolve_unconfirmed(h, target);
+            }
+            if !keep.is_empty() {
+                self.pending_heals.insert(target, keep);
+            }
+        }
+        self.unclaimed_rise.retain(|_, r| now - r.at <= window);
+    }
+
+    fn credit_heal(&mut self, at: i64, source: u32, target: u32, amount: u64, effective: u64) {
+        self.allies.insert(source);
+        self.enemies.remove(&source);
+        if self.current.is_none() {
+            return; // heals outside combat don't start an encounter
+        }
+        let s = self.stats(at, source);
+        s.heal_raw += amount;
+        s.heal_effective += effective;
+        *s.heals_given.entry(target).or_default() += effective;
+    }
+
+    // ---- deaths ----
+
+    fn on_death(&mut self, at: i64, actor: u32, killer: Option<u32>) {
+        if !self.allies.contains(&actor) {
+            return;
+        }
+        let names: Vec<HitRecord> = self
+            .recent_hits
+            .get(&actor)
+            .map(|q| {
+                q.iter()
+                    .map(|h| HitRecord {
+                        source_name: self.name(h.source),
+                        ..h.clone()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let actor_name = self.name(actor);
+        let killer_name = killer.map(|k| self.name(k));
+        let first = !self.dead.contains(&actor);
+        self.dead.insert(actor);
+        let enc = self.encounter(at);
+        // merge with an "HP hit 0" record of the same death
+        if let Some(rec) = enc
+            .deaths
+            .iter_mut()
+            .rev()
+            .find(|d| d.actor == actor && at - d.at_ms <= 3_000)
+        {
+            if killer.is_some() {
+                rec.killer = killer;
+                rec.killer_name = killer_name;
+            }
+            rec.last_hits = names; // names may be known now
+            return;
+        }
+        enc.deaths.push(DeathRecord {
+            at_ms: at,
+            actor,
+            name: actor_name,
+            killer,
+            killer_name,
+            last_hits: names,
+        });
+        if first {
+            self.stats(at, actor).deaths += 1;
+        }
+    }
+}

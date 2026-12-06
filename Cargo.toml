@@ -10,3 +10,7 @@ publish = false
 
 [workspace.dependencies]
 lz4_flex = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+pcap = "2"
+etherparse = "0.18"
