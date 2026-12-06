@@ -1,11 +1,15 @@
-"""`a2` command-line entry point. Subcommands are added in Phase 1."""
+"""`a2` command-line entry point."""
 
 import argparse
+
+from a2tools import dump, find, streams
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="a2", description="Aion 2 capture analysis tools")
-    parser.add_subparsers(dest="command", metavar="<command>")
+    sub = parser.add_subparsers(dest="command", metavar="<command>")
+    for module in (streams, dump, find):
+        module.add_parser(sub)
     return parser
 
 
@@ -15,7 +19,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command is None:
         parser.print_help()
         return 0
-    return 0
+    return args.func(args)
 
 
 if __name__ == "__main__":
