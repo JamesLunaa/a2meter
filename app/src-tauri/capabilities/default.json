@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the a2meter windows may do: receive events and drag the overlay. No network, file or shell access.",
+  "windows": ["main", "overlay"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
+}

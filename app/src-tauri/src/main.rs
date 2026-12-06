@@ -1,0 +1,334 @@
+//! a2meter desktop app: an always-on-top overlay plus a normal window, fed by the capture
+//! service. Nothing here talks to the network; the capture side is receive-only.
+//!
+//! Development: `A2METER_REPLAY=<recording.pcap>` plays a recording instead of capturing
+//! (`A2METER_REPLAY_SPEED`, default 1 = real time).
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod settings;
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use a2service::{Options, Service, Snapshot, Source};
+use serde::Serialize;
+use settings::Settings;
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_window_state::StateFlags;
+
+const MAIN: &str = "main";
+const OVERLAY: &str = "overlay";
+
+#[derive(Debug, Clone, Copy)]
+enum Action {
+    ToggleView,
+    ClickThrough,
+    Reset,
+}
+
+struct AppState {
+    service: Mutex<Service>,
+    settings: Mutex<Settings>,
+    settings_path: PathBuf,
+    recordings: PathBuf,
+    click_through: AtomicBool,
+    hotkeys: Mutex<Vec<(Shortcut, Action)>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ViewState {
+    click_through: bool,
+}
+
+fn source(s: &Settings, recordings: &Path) -> Source {
+    if let Ok(path) = std::env::var("A2METER_REPLAY") {
+        let speed = std::env::var("A2METER_REPLAY_SPEED")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1.0);
+        return Source::Replay {
+            path: path.into(),
+            speed,
+        };
+    }
+    Source::Live {
+        device: s.device.clone(),
+        filter: None,
+        record_dir: s.record.then(|| recordings.to_path_buf()),
+    }
+}
+
+fn start_service(s: &Settings, recordings: &Path) -> Service {
+    Service::start(Options {
+        source: source(s, recordings),
+        idle_timeout_s: s.idle_timeout_s,
+        keep_finished: 50,
+    })
+}
+
+/// `recordings` next to the exe when writable (portable use), else in the app data folder.
+fn recordings_dir(app: &AppHandle) -> PathBuf {
+    let beside_exe = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("recordings")));
+    if let Some(dir) = beside_exe.filter(|d| std::fs::create_dir_all(d).is_ok()) {
+        return dir;
+    }
+    app.path()
+        .app_data_dir()
+        .map(|d| d.join("recordings"))
+        .unwrap_or_else(|_| PathBuf::from("recordings"))
+}
+
+// ---- commands ----
+
+#[tauri::command]
+fn get_snapshot(state: State<'_, AppState>) -> Snapshot {
+    state
+        .service
+        .lock()
+        .map(|s| s.snapshot())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn reset_fight(state: State<'_, AppState>) {
+    if let Ok(s) = state.service.lock() {
+        s.reset();
+    }
+}
+
+#[tauri::command]
+fn get_settings(state: State<'_, AppState>) -> Settings {
+    state.settings.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn save_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: Settings,
+) -> Result<(), String> {
+    let new = settings.sanitized();
+    register_hotkeys(&app, &new)?;
+    new.save(&state.settings_path)
+        .map_err(|e| format!("can't save settings: {e}"))?;
+    let old = std::mem::replace(
+        &mut *state.settings.lock().map_err(|e| e.to_string())?,
+        new.clone(),
+    );
+    if old.capture_changed(&new) {
+        let mut service = state.service.lock().map_err(|e| e.to_string())?;
+        service.stop();
+        *service = start_service(&new, &state.recordings);
+    }
+    let _ = app.emit("settings", &new);
+    Ok(())
+}
+
+#[tauri::command]
+fn get_view_state(state: State<'_, AppState>) -> ViewState {
+    ViewState {
+        click_through: state.click_through.load(Ordering::SeqCst),
+    }
+}
+
+#[tauri::command]
+fn set_click_through(app: AppHandle, on: bool) -> Result<(), String> {
+    apply_click_through(&app, on)
+}
+
+#[tauri::command]
+fn toggle_view(app: AppHandle) -> Result<(), String> {
+    switch_view(&app).map_err(|e| e.to_string())
+}
+
+// ---- window handling ----
+
+fn apply_click_through(app: &AppHandle, on: bool) -> Result<(), String> {
+    let overlay = app.get_webview_window(OVERLAY).ok_or("no overlay window")?;
+    overlay
+        .set_ignore_cursor_events(on)
+        .map_err(|e| e.to_string())?;
+    app.state::<AppState>()
+        .click_through
+        .store(on, Ordering::SeqCst);
+    let _ = app.emit("view-state", ViewState { click_through: on });
+    Ok(())
+}
+
+/// Shows the overlay and hides the main window, or the other way round.
+fn switch_view(app: &AppHandle) -> tauri::Result<()> {
+    let (Some(main), Some(overlay)) = (
+        app.get_webview_window(MAIN),
+        app.get_webview_window(OVERLAY),
+    ) else {
+        return Ok(());
+    };
+    if overlay.is_visible()? {
+        overlay.hide()?;
+        main.show()?;
+        main.unminimize()?;
+        main.set_focus()?;
+    } else {
+        main.hide()?;
+        overlay.show()?;
+        overlay.set_always_on_top(true)?;
+    }
+    Ok(())
+}
+
+fn on_hotkey(app: &AppHandle, shortcut: &Shortcut) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let action = state
+        .hotkeys
+        .lock()
+        .ok()
+        .and_then(|h| h.iter().find(|(s, _)| s == shortcut).map(|(_, a)| *a));
+    match action {
+        Some(Action::ToggleView) => {
+            let _ = switch_view(app);
+        }
+        Some(Action::ClickThrough) => {
+            let on = !state.click_through.load(Ordering::SeqCst);
+            let _ = apply_click_through(app, on);
+        }
+        Some(Action::Reset) => reset_fight(state),
+        None => {}
+    }
+}
+
+fn register_hotkeys(app: &AppHandle, s: &Settings) -> Result<(), String> {
+    let wanted = [
+        (&s.hotkeys.toggle_view, Action::ToggleView),
+        (&s.hotkeys.click_through, Action::ClickThrough),
+        (&s.hotkeys.reset, Action::Reset),
+    ];
+    let mut parsed = Vec::new();
+    for (text, action) in wanted {
+        let shortcut: Shortcut = text.parse().map_err(|e| format!("hotkey {text:?}: {e}"))?;
+        parsed.push((shortcut, action));
+    }
+    let gs = app.global_shortcut();
+    gs.unregister_all().map_err(|e| e.to_string())?;
+    let mut failed = Vec::new();
+    for (shortcut, _) in &parsed {
+        if let Err(e) = gs.register(*shortcut) {
+            failed.push(format!("{shortcut}: {e}"));
+        }
+    }
+    if let Some(state) = app.try_state::<AppState>()
+        && let Ok(mut h) = state.hotkeys.lock()
+    {
+        *h = parsed;
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "some hotkeys couldn't be registered (in use by another program?): {}",
+            failed.join("; ")
+        ))
+    }
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
+                .build(),
+        )
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        on_hotkey(app, shortcut);
+                    }
+                })
+                .build(),
+        )
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let settings_path = app.path().app_config_dir()?.join("settings.json");
+            let settings = Settings::load(&settings_path);
+            let recordings = recordings_dir(&handle);
+            let service = start_service(&settings, &recordings);
+            app.manage(AppState {
+                service: Mutex::new(service),
+                settings: Mutex::new(settings.clone()),
+                settings_path,
+                recordings,
+                click_through: AtomicBool::new(false),
+                hotkeys: Mutex::new(Vec::new()),
+            });
+            if settings.start_in_overlay {
+                switch_view(&handle)?;
+            }
+            if let Err(e) = register_hotkeys(&handle, &settings) {
+                eprintln!("{e}");
+            }
+
+            // closing the main window quits, even while the overlay is hidden
+            if let Some(main) = app.get_webview_window(MAIN) {
+                let h = handle.clone();
+                main.on_window_event(move |e| {
+                    if let WindowEvent::CloseRequested { .. } = e {
+                        h.exit(0);
+                    }
+                });
+            }
+
+            // push snapshots to both windows
+            std::thread::spawn(move || {
+                let mut last = 0;
+                loop {
+                    std::thread::sleep(Duration::from_millis(250));
+                    let Some(state) = handle.try_state::<AppState>() else {
+                        continue;
+                    };
+                    let snap = match state.service.lock() {
+                        Ok(s) => s.snapshot(),
+                        Err(_) => continue,
+                    };
+                    if snap.seq != last {
+                        last = snap.seq;
+                        let _ = handle.emit("snapshot", &snap);
+                    }
+                }
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_snapshot,
+            reset_fight,
+            get_settings,
+            save_settings,
+            get_view_state,
+            set_click_through,
+            toggle_view
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running a2meter");
+}
+
+#[cfg(test)]
+mod tests {
+    use tauri_plugin_global_shortcut::Shortcut;
+
+    use crate::settings::Settings;
+
+    #[test]
+    fn default_hotkeys_parse() {
+        let h = Settings::default().hotkeys;
+        for text in [h.toggle_view, h.click_through, h.reset, "Alt+F9".into()] {
+            assert!(text.parse::<Shortcut>().is_ok(), "{text}");
+        }
+    }
+}

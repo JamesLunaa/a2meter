@@ -2,25 +2,37 @@
 
 ## One-time
 1. **Npcap** must be installed. If another meter or Wireshark works on your PC, it already is. Otherwise get it from <https://npcap.com> and install with default options.
-2. Download `a2meter-cli.exe`: on GitHub, open **Actions** → latest **ci** run → **Artifacts** → `a2meter-cli-windows` (a zip with the exe). Put it in its own folder, e.g. `C:\a2meter\`.
-3. The exe isn't code-signed, so Windows SmartScreen may warn: **More info → Run anyway**.
+2. Download a2meter: on GitHub, open **Actions** → latest **ci** run → **Artifacts** → `a2meter-windows` (a zip). Put both exes in their own folder, e.g. `C:\a2meter\`:
+   - `a2meter.exe`: the meter (overlay + window)
+   - `a2meter-cli.exe`: the same meter in a console, for troubleshooting
+3. The exes aren't code-signed, so Windows SmartScreen may warn: **More info → Run anyway**.
 
-## Each session
-1. Double-click `a2meter-cli.exe`. It waits for Aion 2, then shows the current fight and refreshes every second.
-2. Play normally. To compare, keep your usual meter running too and screenshot its result at the end of a fight.
-3. When done, click the a2meter window and press **Ctrl+C**. It prints every fight, then **Enter** closes it.
+## Using the meter (`a2meter.exe`)
+- Start it before or after Aion 2. It waits for the game, then follows its connection.
+- **Window tabs:** Live (running fight, click a player for hit types and heals given), Fights (this session), Deaths, Settings.
+- **Overlay:** a small always-on-top panel. Drag it by its top bar; resize from the edges.
+
+| Hotkey (default) | Does |
+|---|---|
+| Ctrl+Shift+M | switch between overlay and window |
+| Ctrl+Shift+L | lock the overlay (clicks go through to the game) / unlock |
+| Ctrl+Shift+R | end the current fight now |
+
+Hotkeys, overlay opacity and size, fight timeout and "start in overlay mode" are in Settings.
 
 It only reads traffic (receive-only, filtered to the game servers) and never connects anywhere.
 
 ## Sending results back
-Everything is in the `recordings` folder next to the exe:
-- `a2meter_<date>_<time>.pcap`: the raw game traffic of the session
-- `a2meter_<date>_<time>.encounters.json`: what a2meter computed
+With "Save raw game traffic" on (the default), each session is recorded in the `recordings` folder next to the exe:
+- `a2meter_<date>_<time>.pcap`: the raw game traffic
 
-Copy both (plus the reference screenshots) into `captures/` on the Arch laptop. They stay out of git.
+The console version also writes `a2meter_<date>_<time>.encounters.json` (what it computed) when you stop it with Ctrl+C.
+
+To check numbers, copy the recording (plus screenshots of a reference meter's totals) into `captures/` on the Arch laptop. They stay out of git.
 
 ## If something's wrong
 - **"Npcap is not installed"**: install Npcap (step 1).
 - **"can't open capture"**: Npcap was installed with "restrict to administrators". Right-click the exe → **Run as administrator**.
-- **Stuck on "Waiting for AION2.exe"** while the game runs: tell me. The process name may differ.
-- **Wrong network adapter**: run `a2meter-cli devices` in a terminal and pass part of the right adapter's name: `a2meter-cli live --device "Wi-Fi"`.
+- **Stuck on "Waiting for Aion 2"** while the game runs: tell me. The process name may differ.
+- **Wrong network adapter**: run `a2meter-cli devices` in a terminal and put part of the right adapter's name in Settings → Network adapter.
+- **A hotkey doesn't work**: another program may use it. Pick another in Settings.

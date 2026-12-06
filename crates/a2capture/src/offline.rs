@@ -1,5 +1,6 @@
 //! Reading pcap/pcapng files (raw-traffic recordings).
 
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use a2proto::Message;
@@ -17,6 +18,17 @@ pub struct ReplayStats {
 pub fn replay(
     path: &Path,
     mut on_message: impl FnMut(i64, &Message),
+) -> Result<ReplayStats, pcap::Error> {
+    replay_until(path, |ts, msg| {
+        on_message(ts, msg);
+        ControlFlow::Continue(())
+    })
+}
+
+/// Like [`replay`], but stops as soon as `on_message` returns `Break`.
+pub fn replay_until(
+    path: &Path,
+    mut on_message: impl FnMut(i64, &Message) -> ControlFlow<()>,
 ) -> Result<ReplayStats, pcap::Error> {
     let mut cap = pcap::Capture::from_file(path)?;
     let link = cap.get_datalink().0;
@@ -37,7 +49,10 @@ pub fn replay(
         stats.tcp_packets += 1;
         streams.push(&p, &mut out);
         for (ts, msg) in out.drain(..) {
-            on_message(ts, &msg);
+            if on_message(ts, &msg).is_break() {
+                stats.flows = streams.stats();
+                return Ok(stats);
+            }
         }
     }
     stats.flows = streams.stats();

@@ -1,0 +1,104 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { setClickThrough, toggleView, useSettings, useSnapshot, useViewState } from "./backend";
+import { dur, num, short } from "./format";
+
+const snap = useSnapshot();
+const settings = useSettings();
+const view = useViewState();
+
+const fight = computed(() => snap.value?.current ?? snap.value?.finished[0] ?? null);
+const rows = computed(() => (fight.value?.players ?? []).filter((p) => p.damage > 0 || p.heal_effective > 0).slice(0, 8));
+const waiting = computed(() => snap.value?.status.state === "waiting_for_game");
+</script>
+
+<template>
+  <div class="overlay" :style="{ '--opacity': settings.overlay_opacity, zoom: settings.overlay_scale }">
+    <div class="bar" data-tauri-drag-region>
+      <template v-if="fight">
+        <span class="target" data-tauri-drag-region>{{ fight.main_target ?? "Fight" }}</span>
+        <span class="num" data-tauri-drag-region>{{ dur(fight.duration_s) }}</span>
+        <span class="num" data-tauri-drag-region>{{ short(fight.total_damage) }}</span>
+      </template>
+      <span v-else class="target muted" data-tauri-drag-region>{{ waiting ? "Waiting for Aion 2…" : "No fight yet" }}</span>
+      <button class="icon" :title="`Open the window (${settings.hotkeys.toggle_view})`" @click="toggleView">▣</button>
+      <button
+        class="lock icon"
+        :class="{ on: view.click_through }"
+        :title="`Click-through (${settings.hotkeys.click_through})`"
+        @click="setClickThrough(!view.click_through)"
+      >{{ view.click_through ? "🔒" : "🔓" }}</button>
+    </div>
+    <div
+      v-for="(p, i) in rows"
+      :key="p.id"
+      class="row share-row"
+      :class="{ self: p.is_self, stale: !snap?.current }"
+      :style="{ '--share': `${(p.share * 100).toFixed(1)}%` }"
+    >
+      <span class="rank muted">{{ i + 1 }}</span>
+      <span class="name">{{ p.name }}</span>
+      <span class="num">{{ num(p.dps) }}</span>
+      <span class="num share muted">{{ Math.round(p.share * 100) }}%</span>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.overlay {
+  background: rgba(18, 20, 26, var(--opacity));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  overflow: hidden;
+  min-height: 100vh;
+  user-select: none;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 8px;
+  font-size: 12px;
+  background: rgba(0, 0, 0, 0.25);
+  cursor: move;
+}
+.target {
+  flex: 1;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.icon {
+  background: none;
+  border: none;
+  padding: 0 2px;
+  font-size: 12px;
+  opacity: 0.6;
+}
+.icon:hover {
+  opacity: 1;
+}
+.lock.on {
+  opacity: 1;
+}
+.row {
+  display: grid;
+  grid-template-columns: 16px 1fr auto 34px;
+  gap: 6px;
+  padding: 3px 8px;
+  font-size: 12.5px;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.6);
+}
+.row.stale {
+  opacity: 0.6;
+}
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.share {
+  font-size: 11px;
+}
+</style>

@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 a2capture = { path = "../a2capture" }
 a2combat = { path = "../a2combat" }
+a2service = { path = "../a2service" }
 serde_json = { workspace = true }
 ctrlc = { workspace = true }
 
