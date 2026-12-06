@@ -467,3 +467,88 @@ fn buffs_given_count_new_buffs_on_other_allies() {
     assert_eq!(me.buffs_given_to[0].name, "Ally");
     assert_eq!(s[0].end_ms, 10, "buffs don't extend the fight");
 }
+
+#[test]
+fn an_npc_hit_by_another_npc_stays_an_enemy() {
+    // a boss hitting its own add used to make the add an "ally", turning the party's
+    // damage on it into overheal
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &spawn(MOB, 2_300_310, None));
+    e.handle(0, &spawn(101, 2_300_311, None));
+    e.handle(10, &dmg(MOB, 101, 500));
+    e.handle(20, &dmg(ME, 101, 1_000));
+    e.handle(30, &hp(101, 9_000));
+    e.handle(40, &dmg(ME, 101, 1_000));
+    let s = finish(e);
+    assert_eq!(s[0].players.len(), 1, "{:?}", s[0].players);
+    let me = row(&s[0], "Me");
+    assert_eq!((me.damage, me.overheal), (2_000, 0));
+    assert_eq!(s[0].main_target.as_deref(), Some("NPC 2300311"));
+}
+
+#[test]
+fn party_is_matched_by_name_after_a_zone_change() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    // list sent before the zone change, with old ids (yours included)
+    e.handle(
+        0,
+        &Message::PartyList(vec![party_member(1, ME, "Me"), party_member(2, 0, "Ally")]),
+    );
+    let new_me = 50;
+    e.handle(
+        100,
+        &Message::OwnIdentity(Identity {
+            actor: new_me,
+            nickname: "Me".into(),
+            server_id: None,
+            class_id: None,
+        }),
+    );
+    player(&mut e, 60, "Ally");
+    e.handle(200, &spawn(MOB, 2_300_310, None));
+    e.handle(210, &dmg(new_me, MOB, 100));
+    let s = finish(e);
+    let names: Vec<&str> = s[0].players.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["Me", "Ally"],
+        "one row for you, the ally by name"
+    );
+    assert!(row(&s[0], "Ally").in_party);
+}
+
+#[test]
+fn a_summon_acting_before_its_spawn_moves_to_its_owner() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &spawn(MOB, 2_300_310, None));
+    e.handle(10, &dmg(ME, MOB, 100));
+    e.handle(20, &dmg(500, MOB, 30)); // unknown actor so far
+    e.handle(30, &spawn(500, 2_920_740, Some(ME)));
+    e.handle(40, &dmg(500, MOB, 20));
+    let s = finish(e);
+    assert_eq!(s[0].players.len(), 1, "{:?}", s[0].players);
+    assert_eq!(row(&s[0], "Me").damage, 150);
+}
+
+#[test]
+fn summon_deaths_are_not_listed() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(0, &spawn(MOB, 2_300_310, None));
+    e.handle(0, &spawn(500, 2_920_650, Some(ME)));
+    e.handle(10, &dmg(ME, MOB, 100));
+    e.handle(20, &dmg(MOB, 500, 50));
+    e.handle(
+        30,
+        &Message::Death(Death {
+            dead: 500,
+            killer: MOB,
+            server_id: 0,
+            name: String::new(),
+        }),
+    );
+    assert!(finish(e)[0].deaths.is_empty());
+}

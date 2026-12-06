@@ -2,15 +2,19 @@
 //! live encounter with [`Engine::current`] and finished ones with [`Engine::finished`].
 //!
 //! Rules (see ARCHITECTURE.md):
-//! - Allies are you, plus actors that hit the same enemies as you, plus actors whose amounts
-//!   raise an ally's HP (healers). Enemies are actors that allies damage or that lower an
-//!   ally's HP.
+//! - NPCs (seen spawning) are enemies unless a player owns them; players and their summons
+//!   hitting NPCs are allies. NPCs fighting NPCs are ignored.
+//! - Between players, or for actors of unknown kind: allies are you, plus actors that hit
+//!   the same enemies as you, plus actors whose amounts raise an ally's HP (healers).
+//!   Enemies are actors that allies damage or that lower an ally's HP.
+//! - A new own identity means a new zone: actor ids change, so classification starts over.
 //! - Amounts from a non-enemy to an ally are heal candidates. The target's next HP update
 //!   decides: HP gained (plus damage taken meanwhile) is credited as effective healing, capped
 //!   at the amount. Without any HP change the heal was all overheal.
 //! - An encounter starts at the first damage between allies and enemies and ends after an idle
 //!   timeout, or when combat ends for its main target.
-//! - Party members (from the party list) are always allies and are listed in every encounter.
+//! - Party members (from the party list, matched by name since actor ids change per zone)
+//!   are always allies and are listed in every encounter.
 //! - Summons and pets act for their owner (from the NPC spawn).
 //! - NPCs are named by mob code: a user-given name, else "NPC <code>".
 //! - Buffs given: new effects a player casts on another ally player during an encounter
@@ -79,6 +83,32 @@ impl Stats {
         self.first_ms.get_or_insert(at);
         self.last_ms = self.last_ms.max(at);
     }
+
+    /// Adds another actor's stats to these (a summon's, once its owner is known).
+    fn absorb(&mut self, o: Stats) {
+        if let Some(f) = o.first_ms {
+            self.touch(f);
+            self.last_ms = self.last_ms.max(o.last_ms);
+        }
+        self.damage += o.damage;
+        self.attempts += o.attempts;
+        self.hits += o.hits;
+        self.critical += o.critical;
+        self.back += o.back;
+        self.perfect += o.perfect;
+        self.double += o.double;
+        self.blocked += o.blocked;
+        self.parried += o.parried;
+        self.evaded += o.evaded;
+        self.heal_raw += o.heal_raw;
+        self.heal_effective += o.heal_effective;
+        for (k, v) in o.heals_given {
+            *self.heals_given.entry(k).or_default() += v;
+        }
+        for (k, v) in o.buffs_given {
+            *self.buffs_given.entry(k).or_default() += v;
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -117,8 +147,9 @@ pub struct Engine {
     pending_heals: HashMap<u32, Vec<PendingHeal>>,
     unclaimed_rise: HashMap<u32, HpRise>,
     recent_hits: HashMap<u32, VecDeque<HitRecord>>,
-    /// Party members nearby (actor ids), from the latest party list.
-    party: HashSet<u32>,
+    /// Party member nicknames, from the latest party list.
+    party: HashSet<String>,
+    self_name: Option<String>,
     /// User-given NPC names by mob code.
     npc_names: HashMap<u32, String>,
     /// Effect instances currently on each actor (to spot new buffs).
@@ -143,6 +174,7 @@ impl Engine {
             unclaimed_rise: HashMap::new(),
             recent_hits: HashMap::new(),
             party: HashSet::new(),
+            self_name: None,
             npc_names: HashMap::new(),
             effects: HashMap::new(),
             current: None,
@@ -179,11 +211,26 @@ impl Engine {
 
     /// Whether `id` is in your party (or is you).
     pub fn in_party(&self, id: u32) -> bool {
-        self.party.contains(&id) || self.self_id == Some(id)
+        self.self_id == Some(id)
+            || self.actors.get(&id).is_some_and(|a| {
+                a.player && a.name.as_ref().is_some_and(|n| self.party.contains(n))
+            })
     }
 
+    /// Party members seen in this zone (actor ids).
     pub(crate) fn party_members(&self) -> impl Iterator<Item = u32> + '_ {
-        self.party.iter().copied()
+        self.actors
+            .keys()
+            .copied()
+            .filter(|&id| self.self_id != Some(id) && self.in_party(id))
+    }
+
+    /// An NPC no player owns (a boss's summon counts as an NPC, a player's doesn't).
+    fn is_npc(&self, id: u32) -> bool {
+        let owner = self.owner_of(id);
+        self.actors
+            .get(&owner)
+            .is_some_and(|a| a.mob_code.is_some() && !a.player)
     }
 
     pub fn is_player(&self, id: u32) -> bool {
@@ -260,12 +307,35 @@ impl Engine {
         self.tick(at);
         match msg {
             Message::OwnIdentity(id) => {
+                if self.self_id.is_some_and(|old| old != id.actor) {
+                    self.new_zone();
+                }
                 self.set_name(id.actor, &id.nickname, true);
                 self.self_id = Some(id.actor);
+                self.self_name = Some(id.nickname.clone());
+                // an older id of yours (e.g. from a party list sent in another zone)
+                let stale: Vec<u32> = self
+                    .actors
+                    .iter()
+                    .filter(|(k, a)| {
+                        **k != id.actor && a.name.as_deref() == Some(id.nickname.as_str())
+                    })
+                    .map(|(k, _)| *k)
+                    .collect();
+                for k in stale {
+                    self.actors.remove(&k);
+                    self.allies.remove(&k);
+                }
                 self.allies.insert(id.actor);
                 self.enemies.remove(&id.actor);
             }
-            Message::OtherIdentity(id) => self.set_name(id.actor, &id.nickname, true),
+            Message::OtherIdentity(id) => {
+                self.set_name(id.actor, &id.nickname, true);
+                if self.in_party(id.actor) {
+                    self.allies.insert(id.actor);
+                    self.enemies.remove(&id.actor);
+                }
+            }
             Message::Points(p) => {
                 if let Some(hp) = p.hp {
                     self.on_hp(at, p.actor, hp);
@@ -286,6 +356,16 @@ impl Engine {
                     ..Actor::default()
                 };
                 self.hp.insert(s.actor, s.hp as i64);
+                // a summon can act before its spawn arrives: move what it did to its owner
+                let owner = self.owner_of(s.actor);
+                if owner != s.actor
+                    && let Some(enc) = self.current.as_mut()
+                    && let Some(early) = enc.stats.remove(&s.actor)
+                {
+                    enc.stats.entry(owner).or_default().absorb(early);
+                }
+                // summons act through their owner; other NPCs are never allies
+                self.allies.remove(&s.actor);
             }
             Message::NpcDespawn { actor } => {
                 if self.actors.get(actor).is_some_and(|a| a.mob_code.is_some()) {
@@ -327,7 +407,27 @@ impl Engine {
     fn set_name(&mut self, id: u32, name: &str, player: bool) {
         let a = self.actors.entry(id).or_default();
         a.name = Some(name.to_owned());
-        a.player |= player;
+        if player {
+            a.player = true;
+            a.mob_code = None;
+            a.owner = None;
+        }
+    }
+
+    /// Actor ids are per zone: forget everything tied to them (names come again with the
+    /// zone's identity and spawn messages).
+    fn new_zone(&mut self) {
+        self.close();
+        self.actors.clear();
+        self.allies.clear();
+        self.enemies.clear();
+        self.hp.clear();
+        self.dead.clear();
+        self.damage_since_hp.clear();
+        self.pending_heals.clear();
+        self.unclaimed_rise.clear();
+        self.recent_hits.clear();
+        self.effects.clear();
     }
 
     fn on_party(&mut self, members: &[PartyMember], whole_list: bool) {
@@ -335,15 +435,22 @@ impl Engine {
             self.party.clear();
         }
         for m in members {
-            if m.actor == 0 {
-                continue; // not nearby: no actor id to match combat events with
+            self.party.insert(m.nickname.clone());
+            // the id is only good in the zone the list came from; names stay valid
+            if m.actor != 0
+                && self.self_id != Some(m.actor)
+                && self.self_name.as_deref() != Some(m.nickname.as_str())
+            {
+                let known = self.actors.get(&m.actor).and_then(|a| a.name.as_deref());
+                if known.is_none_or(|n| n == m.nickname) {
+                    self.set_name(m.actor, &m.nickname, true);
+                }
             }
-            self.set_name(m.actor, &m.nickname, true);
-            if self.self_id != Some(m.actor) {
-                self.party.insert(m.actor);
-            }
-            self.allies.insert(m.actor);
-            self.enemies.remove(&m.actor);
+        }
+        let members: Vec<u32> = self.party_members().collect();
+        for id in members {
+            self.allies.insert(id);
+            self.enemies.remove(&id);
         }
     }
 
@@ -382,7 +489,7 @@ impl Engine {
                 && fx.duration_ms > 0
                 && self.allies.contains(&caster)
                 && self.allies.contains(&target)
-                && (self.is_player(target) || self.party.contains(&target));
+                && self.is_player(target);
             if !counts {
                 continue;
             }
@@ -441,6 +548,26 @@ impl Engine {
 
     fn on_amount(&mut self, at: i64, source: u32, target: u32, amount: u64, hit: Option<&Damage>) {
         self.seed(source);
+        match (self.is_npc(source), self.is_npc(target)) {
+            (true, true) => return, // NPCs among themselves (and their self-heals)
+            (false, true) => {
+                // a player (or a summon, already credited to its owner) hitting an NPC
+                if !self.enemies.contains(&source) {
+                    self.allies.insert(source);
+                    self.damage_dealt(at, source, target, amount, hit);
+                }
+                return;
+            }
+            (true, false) => {
+                self.enemies.insert(source);
+                if self.allies.contains(&target) || self.is_player(target) {
+                    self.allies.insert(target);
+                    self.damage_taken(at, source, target, amount);
+                }
+                return;
+            }
+            (false, false) => {}
+        }
         let src_ally = self.allies.contains(&source);
         let src_enemy = self.enemies.contains(&source);
         let dst_ally = self.allies.contains(&target);
@@ -578,10 +705,7 @@ impl Engine {
                     let effective = h.amount.min(rise);
                     rise -= effective;
                     self.credit_heal(at, h.source, actor, h.amount, effective);
-                } else if drop > 0
-                    && !self.allies.contains(&h.source)
-                    && !self.party.contains(&h.source)
-                {
+                } else if drop > 0 && !self.allies.contains(&h.source) && !self.in_party(h.source) {
                     // an unknown source that lowered an ally's HP is an enemy
                     drop = drop.saturating_sub(h.amount);
                     self.enemies.insert(h.source);
@@ -659,7 +783,9 @@ impl Engine {
     // ---- deaths ----
 
     fn on_death(&mut self, at: i64, actor: u32, killer: Option<u32>) {
-        if !self.allies.contains(&actor) {
+        // allied players only (summons and unknown actors aren't listed)
+        let summon = self.owner_of(actor) != actor;
+        if !self.allies.contains(&actor) || self.is_npc(actor) || summon {
             return;
         }
         let names: Vec<HitRecord> = self
