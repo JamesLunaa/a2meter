@@ -296,6 +296,25 @@ fn save_settings(
     Ok(())
 }
 
+/// Changes only the overlay opacity (from the overlay's own slider).
+#[tauri::command]
+fn set_overlay_opacity(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    opacity: f64,
+) -> Result<(), String> {
+    let new = {
+        let mut s = state.settings.lock().map_err(|e| e.to_string())?;
+        s.overlay_opacity = opacity;
+        *s = s.clone().sanitized();
+        s.clone()
+    };
+    new.save(&state.settings_path)
+        .map_err(|e| format!("can't save settings: {e}"))?;
+    let _ = app.emit("settings", &new);
+    Ok(())
+}
+
 #[tauri::command]
 fn get_view_state(state: State<'_, AppState>) -> ViewState {
     ViewState {
@@ -500,6 +519,7 @@ fn main() {
             delete_fights,
             delete_all_fights,
             name_npc,
+            set_overlay_opacity,
             get_settings,
             save_settings,
             get_view_state,

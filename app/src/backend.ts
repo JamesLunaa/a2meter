@@ -95,6 +95,11 @@ export async function saveSettings(settings: Settings): Promise<void> {
   mockSettings = structuredClone(settings);
 }
 
+export async function setOverlayOpacity(opacity: number): Promise<void> {
+  if (inTauri) return invoke("set_overlay_opacity", { opacity });
+  mockSettings.overlay_opacity = opacity;
+}
+
 export async function resetFight(): Promise<void> {
   if (inTauri) return invoke("reset_fight");
   mockNotices.forEach((show) => show("Fight ended, saved to Fights"));

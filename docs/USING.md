@@ -13,7 +13,7 @@
 - **Fights:** every finished fight is saved to `history.sqlite` in `%APPDATA%\io.github.jameslunaa.a2meter`, so it survives restarts and exe updates. Filter by target or period, delete single fights, or tick two fights and press Compare to see them side by side. Settings can delete fights older than N days or the whole history.
 - **NPC names:** the game doesn't send NPC names, so targets show as "NPC <mob code>". Click ✎ next to a target to name it once; the name applies to every fight against that NPC, live and saved, and is kept in `npc_names.json` in the settings folder.
 - **Party:** your party (from the game) is always listed, even members who haven't done anything yet. Other players hitting the same target are dimmed. Summon and pet damage counts for their owner. The player detail shows **buffs given** to other party members.
-- **Overlay:** a small always-on-top panel. Drag it by its top bar; resize from the edges.
+- **Overlay:** a small always-on-top panel. Drag it by its top bar; resize from the edges. ◐ opens an opacity slider (or scroll over ◐); it's saved automatically.
 
 | Hotkey (default) | Does |
 |---|---|
