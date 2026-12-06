@@ -33,6 +33,8 @@ pub struct Settings {
     /// Open the overlay instead of the main window at startup.
     pub start_in_overlay: bool,
     pub hotkeys: Hotkeys,
+    /// Delete saved fights older than this many days; 0 keeps them forever.
+    pub history_days: u32,
 }
 
 impl Default for Settings {
@@ -45,6 +47,7 @@ impl Default for Settings {
             overlay_scale: 1.0,
             start_in_overlay: false,
             hotkeys: Hotkeys::default(),
+            history_days: 0,
         }
     }
 }
@@ -74,6 +77,7 @@ impl Settings {
         self.idle_timeout_s = self.idle_timeout_s.clamp(3, 120);
         self.overlay_opacity = self.overlay_opacity.clamp(0.3, 1.0);
         self.overlay_scale = self.overlay_scale.clamp(0.7, 1.6);
+        self.history_days = self.history_days.min(3650);
         self.device = self
             .device
             .take()

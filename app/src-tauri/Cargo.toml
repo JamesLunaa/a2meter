@@ -15,6 +15,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 a2service = { path = "../../crates/a2service" }
+a2store = { path = "../../crates/a2store" }
 tauri = { version = "2", features = [] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-window-state = "2"

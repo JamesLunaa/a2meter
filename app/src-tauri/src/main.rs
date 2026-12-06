@@ -9,11 +9,13 @@
 mod settings;
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use a2service::{Options, Service, Snapshot, Source};
+use a2service::{EncounterSummary, Options, Service, Snapshot, Source};
+use a2store::{Filter, Page, Store};
 use serde::Serialize;
 use settings::Settings;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
@@ -30,8 +32,14 @@ enum Action {
     Reset,
 }
 
+type History = Result<Arc<Mutex<Store>>, String>;
+
 struct AppState {
     service: Mutex<Service>,
+    /// Saved fights; `Err` when the history file couldn't be opened.
+    history: History,
+    /// Every service sends its finished fights here; the saver thread stores them.
+    fights_tx: Sender<EncounterSummary>,
     settings: Mutex<Settings>,
     settings_path: PathBuf,
     recordings: PathBuf,
@@ -62,12 +70,61 @@ fn source(s: &Settings, recordings: &Path) -> Source {
     }
 }
 
-fn start_service(s: &Settings, recordings: &Path) -> Service {
+fn start_service(s: &Settings, recordings: &Path, fights: &Sender<EncounterSummary>) -> Service {
     Service::start(Options {
         source: source(s, recordings),
         idle_timeout_s: s.idle_timeout_s,
         keep_finished: 50,
+        on_finished: Some(fights.clone()),
     })
+}
+
+fn open_history(app: &AppHandle) -> History {
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("history.sqlite");
+    Store::open(&path)
+        .map(|s| Arc::new(Mutex::new(s)))
+        .map_err(|e| format!("can't open {}: {e}", path.display()))
+}
+
+/// Deletes fights older than the retention setting (0 days = keep all).
+fn prune(store: &Store, days: u32) {
+    if days > 0 {
+        let _ = store.prune(a2service::now_ms() - i64::from(days) * 86_400_000);
+    }
+}
+
+/// Saves finished fights as they arrive and tells the windows the history changed.
+fn save_fights(app: AppHandle, history: Arc<Mutex<Store>>, rx: Receiver<EncounterSummary>) {
+    for fight in rx {
+        if fight.total_damage == 0 && fight.players.iter().all(|p| p.heal_effective == 0) {
+            continue; // nothing happened worth keeping
+        }
+        let Ok(store) = history.lock() else { return };
+        if let Err(e) = store.save(&fight) {
+            eprintln!("{e}");
+            continue;
+        }
+        let days = app
+            .try_state::<AppState>()
+            .and_then(|s| s.settings.lock().ok().map(|s| s.history_days))
+            .unwrap_or(0);
+        prune(&store, days);
+        drop(store);
+        let _ = app.emit("history", ());
+    }
+}
+
+fn with_history<T>(
+    state: &AppState,
+    f: impl FnOnce(&Store) -> a2store::Result<T>,
+) -> Result<T, String> {
+    let history = state.history.as_ref().map_err(Clone::clone)?;
+    let store = history.lock().map_err(|e| e.to_string())?;
+    f(&store).map_err(|e| e.to_string())
 }
 
 /// `recordings` next to the exe when writable (portable use), else in the app data folder.
@@ -115,6 +172,34 @@ fn reset_fight(app: AppHandle, state: State<'_, AppState>) {
 }
 
 #[tauri::command]
+fn list_fights(state: State<'_, AppState>, filter: Filter) -> Result<Page, String> {
+    with_history(&state, |s| s.list(&filter))
+}
+
+#[tauri::command]
+fn get_fight(state: State<'_, AppState>, id: i64) -> Result<Option<EncounterSummary>, String> {
+    with_history(&state, |s| s.get(id))
+}
+
+#[tauri::command]
+fn delete_fights(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<i64>,
+) -> Result<usize, String> {
+    let n = with_history(&state, |s| s.delete(&ids))?;
+    let _ = app.emit("history", ());
+    Ok(n)
+}
+
+#[tauri::command]
+fn delete_all_fights(app: AppHandle, state: State<'_, AppState>) -> Result<usize, String> {
+    let n = with_history(&state, Store::delete_all)?;
+    let _ = app.emit("history", ());
+    Ok(n)
+}
+
+#[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> Settings {
     state.settings.lock().map(|s| s.clone()).unwrap_or_default()
 }
@@ -136,7 +221,16 @@ fn save_settings(
     if old.capture_changed(&new) {
         let mut service = state.service.lock().map_err(|e| e.to_string())?;
         service.stop();
-        *service = start_service(&new, &state.recordings);
+        *service = start_service(&new, &state.recordings, &state.fights_tx);
+    }
+    if new.history_days != old.history_days
+        && with_history(&state, |s| {
+            prune(s, new.history_days);
+            Ok(())
+        })
+        .is_ok()
+    {
+        let _ = app.emit("history", ());
     }
     let _ = app.emit("settings", &new);
     Ok(())
@@ -271,9 +365,23 @@ fn main() {
             let settings_path = app.path().app_config_dir()?.join("settings.json");
             let settings = Settings::load(&settings_path);
             let recordings = recordings_dir(&handle);
-            let service = start_service(&settings, &recordings);
+            let history = open_history(&handle);
+            let (fights_tx, fights_rx) = mpsc::channel();
+            match &history {
+                Ok(store) => {
+                    if let Ok(s) = store.lock() {
+                        prune(&s, settings.history_days);
+                    }
+                    let (h, store) = (handle.clone(), store.clone());
+                    std::thread::spawn(move || save_fights(h, store, fights_rx));
+                }
+                Err(e) => eprintln!("{e}"),
+            }
+            let service = start_service(&settings, &recordings, &fights_tx);
             app.manage(AppState {
                 service: Mutex::new(service),
+                history,
+                fights_tx,
                 settings: Mutex::new(settings.clone()),
                 settings_path,
                 recordings,
@@ -323,6 +431,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             reset_fight,
+            list_fights,
+            get_fight,
+            delete_fights,
+            delete_all_fights,
             get_settings,
             save_settings,
             get_view_state,

@@ -62,10 +62,12 @@ fn replays_a_recording() {
         ],
     );
 
+    let (tx, rx) = std::sync::mpsc::channel();
     let service = Service::start(Options {
         source: Source::Replay { path, speed: 0.0 },
         idle_timeout_s: 10,
         keep_finished: 10,
+        on_finished: Some(tx),
     });
     let started = Instant::now();
     let snap = loop {
@@ -81,4 +83,6 @@ fn replays_a_recording() {
     assert_eq!(snap.finished.len(), 1);
     assert_eq!(snap.finished[0].total_damage, 42);
     assert!(snap.current.is_none());
+    let sent: Vec<_> = rx.try_iter().collect();
+    assert_eq!(sent, snap.finished, "each finished fight is sent once");
 }

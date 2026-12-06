@@ -64,6 +64,7 @@ pub fn run(args: LiveArgs) -> Result<(), String> {
         },
         idle_timeout_s: args.timeout_s,
         keep_finished: usize::MAX,
+        on_finished: None,
     });
 
     let interval = Duration::from_secs(args.interval_s.max(1));

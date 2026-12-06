@@ -1,12 +1,31 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { getSettings, saveSettings } from "../backend";
+import { deleteAllFights, getSettings, saveSettings } from "../backend";
 import type { Settings } from "../types";
 
 const props = defineProps<{ settings: Settings }>();
 const draft = ref<Settings>(structuredClone(props.settings));
 const message = ref("");
 watch(() => props.settings, (s) => (draft.value = structuredClone(s)));
+
+// "Delete all history" needs a second click within 4 s
+const confirmDelete = ref(false);
+let confirmTimer: number | undefined;
+async function deleteHistory() {
+  if (!confirmDelete.value) {
+    confirmDelete.value = true;
+    confirmTimer = window.setTimeout(() => (confirmDelete.value = false), 4000);
+    return;
+  }
+  window.clearTimeout(confirmTimer);
+  confirmDelete.value = false;
+  try {
+    await deleteAllFights();
+    message.value = "Fight history deleted.";
+  } catch (e) {
+    message.value = String(e);
+  }
+}
 
 async function save() {
   message.value = "";
@@ -28,6 +47,19 @@ async function save() {
         End a fight after
         <input v-model.number="draft.idle_timeout_s" type="number" min="3" max="120" /> seconds without combat
       </label>
+    </fieldset>
+
+    <fieldset>
+      <legend>History</legend>
+      <label>
+        Keep saved fights for
+        <input v-model.number="draft.history_days" type="number" min="0" max="3650" /> days (0 = forever)
+      </label>
+      <div>
+        <button type="button" class="danger" :class="{ armed: confirmDelete }" @click="deleteHistory">
+          {{ confirmDelete ? "Click again to delete every saved fight" : "Delete all history" }}
+        </button>
+      </div>
     </fieldset>
 
     <fieldset>
@@ -105,6 +137,11 @@ label > input:not([type]) {
 }
 p {
   margin: 0;
+}
+.danger:hover,
+.danger.armed {
+  border-color: var(--bad);
+  color: var(--bad);
 }
 .actions {
   display: flex;

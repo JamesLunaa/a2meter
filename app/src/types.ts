@@ -93,6 +93,32 @@ export interface Settings {
   overlay_scale: number;
   start_in_overlay: boolean;
   hotkeys: Hotkeys;
+  history_days: number;
+}
+
+/** One saved fight in the history list. */
+export interface FightMeta {
+  id: number;
+  start_ms: number;
+  end_ms: number;
+  duration_s: number;
+  target: string | null;
+  total_damage: number;
+  party_size: number;
+  deaths: number;
+  self_dps: number | null;
+}
+
+export interface HistoryFilter {
+  target?: string;
+  since_ms?: number;
+  limit?: number;
+  offset?: number;
+}
+
+export interface HistoryPage {
+  fights: FightMeta[];
+  total: number;
 }
 
 export interface ViewState {

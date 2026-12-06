@@ -10,7 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use a2capture::live::Live;
 use a2capture::{npcap, offline, procnet};
-use a2combat::{Config, EncounterSummary, Engine};
+pub use a2combat::EncounterSummary;
+use a2combat::{Config, Engine};
 use serde::Serialize;
 
 const PUBLISH_EVERY: Duration = Duration::from_millis(250);
@@ -34,6 +35,8 @@ pub struct Options {
     pub idle_timeout_s: i64,
     /// Finished fights kept in snapshots (newest first).
     pub keep_finished: usize,
+    /// Receives every fight once it finishes (e.g. to save it).
+    pub on_finished: Option<Sender<EncounterSummary>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -171,6 +174,9 @@ struct Worker {
     keep: usize,
     seq: u64,
     stopped: bool,
+    on_finished: Option<Sender<EncounterSummary>>,
+    /// Finished fights already sent to `on_finished`.
+    forwarded: usize,
 }
 
 impl Worker {
@@ -187,6 +193,8 @@ impl Worker {
             keep: opts.keep_finished,
             seq: 0,
             stopped: false,
+            on_finished: opts.on_finished.clone(),
+            forwarded: 0,
         }
     }
 
@@ -207,6 +215,12 @@ impl Worker {
     }
 
     fn publish(&mut self) {
+        if let Some(tx) = &self.on_finished {
+            for fight in &self.engine.finished()[self.forwarded..] {
+                let _ = tx.send(fight.clone());
+            }
+        }
+        self.forwarded = self.engine.finished().len();
         self.seq += 1;
         let snap = Snapshot {
             seq: self.seq,
