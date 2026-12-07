@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Your character showed as a number (e.g. `#11877`) after switching characters and entering a dungeon on a game server the meter hadn't seen yet. The capture now also lets through the game servers' networks and ports, so a new server's first packets (which name your character) aren't missed.
+- If your character's name is still missed, a party list naming you under an id that is fighting now marks that id as you.
+
 ## [0.1.1] - 2026-12-06
 
 ### Changed

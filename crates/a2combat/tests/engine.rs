@@ -521,6 +521,39 @@ fn party_is_matched_by_name_after_a_zone_change() {
 }
 
 #[test]
+fn a_missed_own_identity_is_recovered_from_the_party_list() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    // the zone changed but its identity message was never seen: you fight under a new id
+    let new_me = 50;
+    e.handle(200, &spawn(MOB, 2_300_310, None));
+    e.handle(210, &dmg(new_me, MOB, 100));
+    e.handle(
+        220,
+        &Message::PartyList(vec![
+            party_member(1, new_me, "Me"),
+            party_member(2, 0, "Ally"),
+        ]),
+    );
+    assert_eq!(e.self_id(), Some(new_me));
+    let s = finish(e);
+    let you = row(&s[0], "Me");
+    assert!(you.is_self);
+    assert_eq!(you.damage, 100);
+}
+
+#[test]
+fn a_party_list_with_an_idle_id_of_yours_does_not_move_you() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    e.handle(200, &spawn(MOB, 2_300_310, None));
+    e.handle(210, &dmg(ME, MOB, 100));
+    // an id of yours that isn't fighting (e.g. a list from another zone)
+    e.handle(220, &Message::PartyList(vec![party_member(1, 50, "Me")]));
+    assert_eq!(e.self_id(), Some(ME));
+}
+
+#[test]
 fn a_summon_acting_before_its_spawn_moves_to_its_owner() {
     let mut e = Engine::new(Config::default());
     me(&mut e);

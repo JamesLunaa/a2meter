@@ -421,24 +421,7 @@ impl Engine {
                 if self.self_id.is_some_and(|old| old != id.actor) {
                     self.new_zone();
                 }
-                self.set_name(id.actor, &id.nickname, true);
-                self.self_id = Some(id.actor);
-                self.self_name = Some(id.nickname.clone());
-                // an older id of yours (e.g. from a party list sent in another zone)
-                let stale: Vec<u32> = self
-                    .actors
-                    .iter()
-                    .filter(|(k, a)| {
-                        **k != id.actor && a.name.as_deref() == Some(id.nickname.as_str())
-                    })
-                    .map(|(k, _)| *k)
-                    .collect();
-                for k in stale {
-                    self.actors.remove(&k);
-                    self.allies.remove(&k);
-                }
-                self.allies.insert(id.actor);
-                self.enemies.remove(&id.actor);
+                self.set_self(id.actor, &id.nickname);
             }
             Message::OtherIdentity(id) => {
                 self.set_name(id.actor, &id.nickname, true);
@@ -532,6 +515,25 @@ impl Engine {
         }
     }
 
+    fn set_self(&mut self, actor: u32, nickname: &str) {
+        self.set_name(actor, nickname, true);
+        self.self_id = Some(actor);
+        self.self_name = Some(nickname.to_owned());
+        // an older id of yours (e.g. from a party list sent in another zone)
+        let stale: Vec<u32> = self
+            .actors
+            .iter()
+            .filter(|(k, a)| **k != actor && a.name.as_deref() == Some(nickname))
+            .map(|(k, _)| *k)
+            .collect();
+        for k in stale {
+            self.actors.remove(&k);
+            self.allies.remove(&k);
+        }
+        self.allies.insert(actor);
+        self.enemies.remove(&actor);
+    }
+
     fn set_name(&mut self, id: u32, name: &str, player: bool) {
         let a = self.actors.entry(id).or_default();
         a.name = Some(name.to_owned());
@@ -566,15 +568,26 @@ impl Engine {
         }
         for m in members {
             self.party.insert(m.nickname.clone());
-            // the id is only good in the zone the list came from; names stay valid
-            if m.actor != 0
-                && self.self_id != Some(m.actor)
-                && self.self_name.as_deref() != Some(m.nickname.as_str())
-            {
-                let known = self.actors.get(&m.actor).and_then(|a| a.name.as_deref());
-                if known.is_none_or(|n| n == m.nickname) {
-                    self.set_name(m.actor, &m.nickname, true);
+            if m.actor == 0 || self.self_id == Some(m.actor) {
+                continue;
+            }
+            if self.self_name.as_deref() == Some(m.nickname.as_str()) {
+                // You under an unnamed id that is fighting right now: this zone's identity
+                // message was missed (e.g. the capture started late), so this is you.
+                if !self.actors.contains_key(&m.actor)
+                    && self
+                        .current
+                        .as_ref()
+                        .is_some_and(|enc| enc.stats.contains_key(&m.actor))
+                {
+                    self.set_self(m.actor, &m.nickname);
                 }
+                continue;
+            }
+            // the id is only good in the zone the list came from; names stay valid
+            let known = self.actors.get(&m.actor).and_then(|a| a.name.as_deref());
+            if known.is_none_or(|n| n == m.nickname) {
+                self.set_name(m.actor, &m.nickname, true);
             }
         }
         let members: Vec<u32> = self.party_members().collect();
