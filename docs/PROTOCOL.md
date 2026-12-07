@@ -231,6 +231,10 @@ Bools are packed across effects (see "Notation"). "Buffs given" counts new effec
 ## Regions
 KR/TW and global (WW) servers differ mainly in skill-code numbering; a few opcodes are region-specific. Everything above is the shared layout. **Target region: global (WW).** For `0x0438`/`0x0538` the field layout is the same; v1 doesn't need skill codes (no per-skill breakdown, and heals are detected from HP changes). *(unverified)*
 
+**Skill classes (global):** class skills have 8-digit codes whose first two digits name the class (e.g. 16130004 → 16): each player's class skills share them, and different classes in a party use different ones. 7-digit and shorter codes are common skills (potions, items). *(likely, from recordings)*
+
+**Summons without a spawn:** some summons act without any `0x4136` naming their owner (seen: a party member's three summons, each using that member's class skills, never acting on themselves). The meter credits such an actor to the one party member of its skill class. *(likely)*
+
 ## Open questions
 - Whether any region-specific opcode outside the v1 set matters on global servers.
 - Party member removal: no dedicated message is known; a new `0x0092` list replaces the old one.

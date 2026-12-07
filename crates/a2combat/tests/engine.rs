@@ -852,3 +852,77 @@ fn boss_only_ignores_other_npcs() {
     assert!(s[0].main_target_boss);
     assert_eq!(s[0].targets.len(), 1);
 }
+
+fn skill_hit(source: u32, target: u32, amount: u64, skill_code: u32) -> Message {
+    match dmg(source, target, amount) {
+        Message::Damage(d) => Message::Damage(Damage { skill_code, ..d }),
+        _ => unreachable!(),
+    }
+}
+
+/// You (class 17) with a party member of class 16; returns the engine.
+fn party_of_two() -> Engine {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    player(&mut e, ALLY, "Ally");
+    e.handle(
+        0,
+        &Message::PartyList(vec![
+            party_member(1, ME, "Me"),
+            party_member(2, ALLY, "Ally"),
+        ]),
+    );
+    e.handle(0, &spawn(MOB, 2_300_310, None));
+    e.handle(10, &skill_hit(ME, MOB, 100, 17_000_001));
+    e.handle(20, &skill_hit(ALLY, MOB, 100, 16_000_001));
+    e
+}
+
+#[test]
+fn an_ownerless_summon_goes_to_the_party_member_of_its_class() {
+    let mut e = party_of_two();
+    e.handle(30, &skill_hit(500, MOB, 40, 16_130_004));
+    e.handle(40, &skill_hit(500, MOB, 60, 16_110_004));
+    let s = finish(e);
+    assert_eq!(row(&s[0], "Ally").damage, 200);
+    assert!(s[0].players.iter().all(|p| p.name != "#500"));
+}
+
+#[test]
+fn an_unknown_actor_acting_on_itself_is_a_player_not_a_summon() {
+    let mut e = party_of_two();
+    e.handle(30, &skill_hit(600, 600, 0, 16_000_002)); // a self-buff
+    e.handle(40, &skill_hit(600, MOB, 70, 16_000_001));
+    let s = finish(e);
+    assert_eq!(row(&s[0], "Ally").damage, 100);
+    assert_eq!(row(&s[0], "#600").damage, 70);
+}
+
+#[test]
+fn a_summon_of_a_shared_class_is_left_alone() {
+    let mut e = party_of_two();
+    player(&mut e, HEALER, "Other");
+    e.handle(
+        0,
+        &Message::PartyMemberAdded(party_member(3, HEALER, "Other")),
+    );
+    e.handle(25, &skill_hit(HEALER, MOB, 100, 16_000_003));
+    e.handle(30, &skill_hit(500, MOB, 40, 16_130_004));
+    let s = finish(e);
+    assert_eq!(row(&s[0], "#500").damage, 40);
+}
+
+#[test]
+fn other_players_fights_are_not_kept() {
+    let mut e = Engine::new(Config::default());
+    me(&mut e);
+    player(&mut e, 70, "Stranger");
+    e.handle(0, &spawn(MOB, 2_300_310, None));
+    e.handle(10, &dmg(70, MOB, 500));
+    assert!(e.current().is_none(), "not shown live either");
+    e.close();
+    e.handle(20_000, &dmg(ME, MOB, 100));
+    let s = finish(e);
+    assert_eq!(s.len(), 1);
+    assert_eq!(row(&s[0], "Me").damage, 100);
+}

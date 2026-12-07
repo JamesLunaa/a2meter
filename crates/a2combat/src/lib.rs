@@ -19,7 +19,11 @@
 //!   idle timeout is stretched up to `combat_hold_ms`.
 //! - Party members (from the party list, matched by name since actor ids change per zone)
 //!   are always allies and are listed in every encounter.
-//! - Summons and pets act for their owner (from the NPC spawn).
+//! - Summons and pets act for their owner (from the NPC spawn). An actor with no name and no
+//!   spawn using a class skill is the summon of the one party member of that class (if it
+//!   never acts on itself: players self-buff, summons don't).
+//! - Fights you and your party have no part in (other players fighting nearby) aren't shown
+//!   or kept, once you are known.
 //! - NPCs are named by mob code: a known name, else "NPC <code>".
 //! - Bosses: by mob code when known, else an NPC spawning with at least `boss_hp`. In
 //!   boss-only mode, hits on other NPCs are ignored, and their hits on players and players'
@@ -155,6 +159,14 @@ impl Encounter {
 }
 
 /// Counts one landed hit (shared by the fight-wide and per-target stats).
+/// The class a skill belongs to: class skills have 8-digit codes whose first two digits
+/// name the class (e.g. 16130004 → 16). *(likely: each player's class skills share them)*
+fn skill_class(skill_code: u32) -> Option<u32> {
+    (10_000_000..100_000_000)
+        .contains(&skill_code)
+        .then_some(skill_code / 1_000_000)
+}
+
 fn count_hit(s: &mut Stats, amount: u64, hit: Option<&Damage>) {
     s.damage += amount;
     if let Some(d) = hit {
@@ -202,6 +214,12 @@ pub struct Engine {
     npc_names: HashMap<u32, String>,
     /// Mob codes known to be (true) or not be (false) bosses.
     bosses: HashMap<u32, bool>,
+    /// Class skill families each player was seen using (see [`skill_class`]).
+    classes: HashMap<u32, HashSet<u32>>,
+    /// Unknown actors given to an owner by their class skills (see `learn_skill`).
+    guessed_summons: HashSet<u32>,
+    /// Unknown actors seen acting on themselves: players do (self-buffs), summons don't.
+    self_acting: HashSet<u32>,
     /// Only fights against bosses are counted.
     boss_only: bool,
     /// Effect instances currently on each actor (to spot new buffs).
@@ -234,6 +252,9 @@ impl Engine {
             self_name: None,
             npc_names: HashMap::new(),
             bosses: HashMap::new(),
+            classes: HashMap::new(),
+            guessed_summons: HashSet::new(),
+            self_acting: HashSet::new(),
             boss_only: false,
             effects: HashMap::new(),
             in_combat: HashSet::new(),
@@ -388,7 +409,22 @@ impl Engine {
     pub fn current(&self) -> Option<EncounterSummary> {
         self.current
             .as_ref()
+            .filter(|e| self.involved(e))
             .map(|e| summary::build(self, e, false))
+    }
+
+    /// Whether you or your party took part (other players' fights nearby aren't kept). Until
+    /// you are known, every fight counts.
+    fn involved(&self, enc: &Encounter) -> bool {
+        self.self_id.is_none()
+            || enc.stats.iter().any(|(&id, s)| {
+                self.in_party(id)
+                    && (s.damage > 0
+                        || s.attempts > 0
+                        || s.damage_taken > 0
+                        || s.heal_raw > 0
+                        || s.deaths > 0)
+            })
     }
 
     /// Closes the running encounter if it has been idle long enough (call periodically when live).
@@ -428,9 +464,10 @@ impl Engine {
             self.expire_heals(now + self.cfg.heal_window_ms + 1);
         }
         // a fight where nobody dealt damage and nobody died (e.g. a stray hit taken, or
-        // healing after a fight) isn't kept
+        // healing after a fight) isn't kept, nor one you and your party had no part in
         if let Some(enc) = self.current.take()
             && (enc.stats.values().any(|s| s.damage > 0) || !enc.deaths.is_empty())
+            && self.involved(&enc)
         {
             let s = summary::build(self, &enc, true);
             self.finished.push(s);
@@ -501,22 +538,7 @@ impl Engine {
                 self.hp.insert(s.actor, s.hp as i64);
                 self.dead_npcs.remove(&s.actor);
                 // a summon can act before its spawn arrives: move what it did to its owner
-                let owner = self.owner_of(s.actor);
-                if owner != s.actor
-                    && let Some(enc) = self.current.as_mut()
-                    && let Some(early) = enc.stats.remove(&s.actor)
-                {
-                    enc.stats.entry(owner).or_default().absorb(early);
-                }
-                if owner != s.actor
-                    && let Some(enc) = self.current.as_mut()
-                {
-                    for players in enc.per_target.values_mut() {
-                        if let Some(early) = players.remove(&s.actor) {
-                            players.entry(owner).or_default().absorb(early);
-                        }
-                    }
-                }
+                self.move_to_owner(s.actor);
                 // summons act through their owner; other NPCs are never allies
                 self.allies.remove(&s.actor);
             }
@@ -561,6 +583,60 @@ impl Engine {
                 }
             }
             Message::Malformed { .. } | Message::Other { .. } => {}
+        }
+    }
+
+    /// Moves what a summon did so far (before its owner was known) to its owner.
+    fn move_to_owner(&mut self, summon: u32) {
+        let owner = self.owner_of(summon);
+        if owner == summon {
+            return;
+        }
+        let Some(enc) = self.current.as_mut() else {
+            return;
+        };
+        if let Some(early) = enc.stats.remove(&summon) {
+            enc.stats.entry(owner).or_default().absorb(early);
+        }
+        for players in enc.per_target.values_mut() {
+            if let Some(early) = players.remove(&summon) {
+                players.entry(owner).or_default().absorb(early);
+            }
+        }
+    }
+
+    /// Learns which class skills each player uses, and gives an unknown actor (no name, no
+    /// spawn) using a class skill to the one party member, or you, of that class: some
+    /// summons arrive without a spawn naming their owner. Several of that class: left alone.
+    /// An unknown actor that acts on itself is a player whose name was missed, never a summon
+    /// (an earlier guess is dropped from then on).
+    fn learn_skill(&mut self, source: u32, target: u32, skill_code: u32) {
+        if source == target && !self.is_player(source) {
+            self.self_acting.insert(source);
+            if self.guessed_summons.remove(&source) {
+                self.actors.remove(&source);
+            }
+        }
+        let Some(class) = skill_class(skill_code) else {
+            return;
+        };
+        if self.is_player(source) {
+            self.classes.entry(source).or_default().insert(class);
+            return;
+        }
+        if self.actors.contains_key(&source) || self.self_acting.contains(&source) {
+            return; // spawned, named, owned already, or a player
+        }
+        let mut owners = self
+            .classes
+            .iter()
+            .filter(|(id, c)| c.contains(&class) && self.in_party(**id))
+            .map(|(id, _)| *id);
+        if let (Some(owner), None) = (owners.next(), owners.next()) {
+            self.actors.entry(source).or_default().owner = Some(owner);
+            self.guessed_summons.insert(source);
+            self.move_to_owner(source);
+            self.allies.remove(&source);
         }
     }
 
@@ -609,6 +685,9 @@ impl Engine {
         self.effects.clear();
         self.in_combat.clear();
         self.dead_npcs.clear();
+        self.classes.clear();
+        self.guessed_summons.clear();
+        self.self_acting.clear();
     }
 
     fn on_party(&mut self, members: &[PartyMember], whole_list: bool) {
@@ -707,6 +786,7 @@ impl Engine {
     }
 
     fn on_damage(&mut self, at: i64, d: &Damage) {
+        self.learn_skill(d.source, d.target, d.skill_code);
         let owner = self.owner_of(d.source);
         let owned;
         let d = if owner == d.source {
