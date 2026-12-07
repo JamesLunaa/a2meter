@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "a2capture"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "a2combat",
  "a2proto",
@@ -16,7 +16,7 @@ dependencies = [
 
 [[package]]
 name = "a2cli"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "a2capture",
  "a2combat",
@@ -28,7 +28,7 @@ dependencies = [
 
 [[package]]
 name = "a2combat"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "a2proto",
  "serde",
@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "a2meter-app"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "a2service",
  "a2store",
@@ -50,14 +50,14 @@ dependencies = [
 
 [[package]]
 name = "a2proto"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "lz4_flex",
 ]
 
 [[package]]
 name = "a2service"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "a2capture",
  "a2combat",
@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "a2store"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "a2combat",
  "rusqlite",
