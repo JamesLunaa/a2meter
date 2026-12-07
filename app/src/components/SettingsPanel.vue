@@ -90,6 +90,13 @@ async function save() {
         <span class="num">{{ Math.round(draft.overlay_opacity * 100) }}%</span>
       </label>
       <label>
+        Show per player
+        <select v-model="draft.overlay_metric">
+          <option value="dps">DPS</option>
+          <option value="damage">Total damage</option>
+        </select>
+      </label>
+      <label>
         Size
         <input v-model.number="draft.overlay_scale" type="range" min="0.7" max="1.6" step="0.05" />
         <span class="num">{{ Math.round(draft.overlay_scale * 100) }}%</span>

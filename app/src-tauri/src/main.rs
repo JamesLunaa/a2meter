@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use a2service::{EncounterSummary, Options, Service, Snapshot, Source};
 use a2store::{Filter, Page, Store};
 use serde::Serialize;
-use settings::Settings;
+use settings::{OverlayMetric, Settings};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_window_state::StateFlags;
@@ -334,9 +334,28 @@ fn set_overlay_opacity(
     state: State<'_, AppState>,
     opacity: f64,
 ) -> Result<(), String> {
+    update_settings(&app, &state, |s| s.overlay_opacity = opacity)
+}
+
+/// Changes only what the overlay shows per player (from the overlay's own button).
+#[tauri::command]
+fn set_overlay_metric(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    metric: OverlayMetric,
+) -> Result<(), String> {
+    update_settings(&app, &state, |s| s.overlay_metric = metric)
+}
+
+/// Applies a change that needs no capture restart, saves it and tells every window.
+fn update_settings(
+    app: &AppHandle,
+    state: &AppState,
+    change: impl FnOnce(&mut Settings),
+) -> Result<(), String> {
     let new = {
         let mut s = state.settings.lock().map_err(|e| e.to_string())?;
-        s.overlay_opacity = opacity;
+        change(&mut s);
         *s = s.clone().sanitized();
         s.clone()
     };
@@ -559,6 +578,7 @@ fn main() {
             delete_all_fights,
             name_npc,
             set_overlay_opacity,
+            set_overlay_metric,
             get_settings,
             save_settings,
             get_view_state,

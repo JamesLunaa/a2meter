@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import {
   setClickThrough,
   setCounting,
+  setOverlayMetric,
   setOverlayOpacity,
   toggleView,
   useNotice,
@@ -32,6 +33,13 @@ function wheelOpacity(e: WheelEvent) {
   setOpacity(settings.value.overlay_opacity + (e.deltaY < 0 ? 0.05 : -0.05));
 }
 
+const showDamage = computed(() => settings.value.overlay_metric === "damage");
+function toggleMetric() {
+  const metric = showDamage.value ? "dps" : "damage";
+  settings.value.overlay_metric = metric;
+  setOverlayMetric(metric);
+}
+
 const counting = computed(() => snap.value?.status.counting ?? true);
 const idleText = computed(() => {
   if (!counting.value) return "Paused";
@@ -55,6 +63,11 @@ const idleText = computed(() => {
         <span class="num" data-tauri-drag-region>{{ short(fight.total_damage) }}</span>
       </template>
       <span v-else class="target muted" data-tauri-drag-region>{{ idleText }}</span>
+      <button
+        class="metric"
+        :title="showDamage ? 'Showing total damage (click for DPS)' : 'Showing DPS (click for total damage)'"
+        @click="toggleMetric"
+      >{{ showDamage ? "DMG" : "DPS" }}</button>
       <button
         class="icon"
         :class="{ on: !counting }"
@@ -97,7 +110,7 @@ const idleText = computed(() => {
     >
       <span class="rank muted">{{ i + 1 }}</span>
       <span class="name">{{ p.name }}</span>
-      <span class="num">{{ num(p.dps) }}</span>
+      <span class="num">{{ showDamage ? short(p.damage) : num(p.dps) }}</span>
       <span class="num share muted">{{ Math.round(p.share * 100) }}%</span>
     </div>
   </div>
@@ -148,6 +161,18 @@ const idleText = computed(() => {
 }
 .icon:hover {
   opacity: 1;
+}
+.metric {
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 3px;
+  padding: 0 3px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.metric:hover {
+  color: inherit;
 }
 .lock.on,
 .icon.on {

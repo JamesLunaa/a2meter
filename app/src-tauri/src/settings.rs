@@ -24,6 +24,16 @@ impl Default for Hotkeys {
     }
 }
 
+/// What the overlay shows per player.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlayMetric {
+    #[default]
+    Dps,
+    /// Total damage dealt in the fight.
+    Damage,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -33,6 +43,7 @@ pub struct Settings {
     pub device: Option<String>,
     pub overlay_opacity: f64,
     pub overlay_scale: f64,
+    pub overlay_metric: OverlayMetric,
     /// Open the overlay instead of the main window at startup.
     pub start_in_overlay: bool,
     pub hotkeys: Hotkeys,
@@ -50,6 +61,7 @@ impl Default for Settings {
             device: None,
             overlay_opacity: 0.85,
             overlay_scale: 1.0,
+            overlay_metric: OverlayMetric::Dps,
             start_in_overlay: false,
             hotkeys: Hotkeys::default(),
             history_days: 0,
@@ -106,10 +118,12 @@ mod tests {
 
     #[test]
     fn partial_json_fills_defaults_and_clamps() {
-        let s: Settings =
-            serde_json::from_str(r#"{"idle_timeout_s": 500, "hotkeys": {"reset": "Alt+F9"}}"#)
-                .unwrap();
+        let s: Settings = serde_json::from_str(
+            r#"{"idle_timeout_s": 500, "hotkeys": {"reset": "Alt+F9"}, "overlay_metric": "damage"}"#,
+        )
+        .unwrap();
         let s = s.sanitized();
+        assert_eq!(s.overlay_metric, OverlayMetric::Damage);
         assert_eq!(s.idle_timeout_s, 120);
         assert_eq!(s.hotkeys.reset, "Alt+F9");
         assert_eq!(s.hotkeys.toggle_view, "Ctrl+Shift+M");

@@ -2,7 +2,7 @@
 // can be developed in a normal browser (`npm run dev`).
 import { onMounted, onUnmounted, ref, type Ref } from "vue";
 import { encounter, mockSnapshot } from "./mock";
-import type { Encounter, FightMeta, HistoryFilter, HistoryPage, Settings, Snapshot, ViewState } from "./types";
+import type { Encounter, FightMeta, HistoryFilter, HistoryPage, OverlayMetric, Settings, Snapshot, ViewState } from "./types";
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
 
@@ -12,6 +12,7 @@ const defaultSettings: Settings = {
   device: null,
   overlay_opacity: 0.85,
   overlay_scale: 1,
+  overlay_metric: "dps",
   start_in_overlay: false,
   hotkeys: { toggle_view: "Ctrl+Shift+M", click_through: "Ctrl+Shift+L", reset: "Ctrl+Shift+R", counting: "Ctrl+Shift+P" },
   history_days: 0,
@@ -99,6 +100,11 @@ export async function saveSettings(settings: Settings): Promise<void> {
 export async function setOverlayOpacity(opacity: number): Promise<void> {
   if (inTauri) return invoke("set_overlay_opacity", { opacity });
   mockSettings.overlay_opacity = opacity;
+}
+
+export async function setOverlayMetric(metric: OverlayMetric): Promise<void> {
+  if (inTauri) return invoke("set_overlay_metric", { metric });
+  mockSettings.overlay_metric = metric;
 }
 
 /** Start (true) or pause (false) counting fights. */

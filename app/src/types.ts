@@ -130,12 +130,16 @@ export interface Hotkeys {
   counting: string;
 }
 
+/** What the overlay shows per player. */
+export type OverlayMetric = "dps" | "damage";
+
 export interface Settings {
   idle_timeout_s: number;
   record: boolean;
   device: string | null;
   overlay_opacity: number;
   overlay_scale: number;
+  overlay_metric: OverlayMetric;
   start_in_overlay: boolean;
   hotkeys: Hotkeys;
   history_days: number;
