@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
-import { nameNpc } from "../backend";
+import { computed, nextTick, ref, watch } from "vue";
+import { markBoss, nameNpc } from "../backend";
 import { dur, num, short } from "../format";
 import type { Encounter } from "../types";
 
@@ -29,6 +29,17 @@ async function saveName() {
   editing.value = false;
   await nameNpc(props.fight.main_target_code, draft.value);
 }
+
+// marking the main target as a boss (or not); saved fights keep their old flag, so the
+// click is remembered here until another fight is shown
+const marked = ref<boolean | null>(null);
+watch(() => props.fight.id, () => (marked.value = null));
+const isBoss = computed(() => marked.value ?? props.fight.main_target_boss ?? false);
+async function toggleBoss() {
+  if (props.fight.main_target_code == null) return;
+  marked.value = !isBoss.value;
+  await markBoss(props.fight.main_target_code, marked.value);
+}
 </script>
 
 <template>
@@ -53,6 +64,15 @@ async function saveName() {
         :title="`Name this NPC (mob code ${fight.main_target_code}); applies to all its fights`"
         @click="startRename"
       >✎</button>
+      <button
+        v-if="fight.main_target_code != null"
+        class="edit"
+        :class="{ boss: isBoss }"
+        :title="isBoss
+          ? `Counted as a boss (mob code ${fight.main_target_code}); click if it isn't one`
+          : `Not counted as a boss (mob code ${fight.main_target_code}); click to mark it as one`"
+        @click="toggleBoss"
+      >{{ isBoss ? "★" : "☆" }}</button>
     </span>
     <span v-if="fight.pvp" class="tag pvp">PvP</span>
     <label v-if="pickable" class="picker" title="Show damage against all targets or just one">
@@ -105,6 +125,9 @@ async function saveName() {
 }
 .edit:hover {
   color: var(--text);
+}
+.edit.boss {
+  color: var(--accent);
 }
 .rename {
   font-size: 15px;

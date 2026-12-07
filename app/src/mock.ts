@@ -121,6 +121,7 @@ export function mockSnapshot(elapsedMs: number): Snapshot {
       game_connections: 1,
       recording: "C:\\a2meter\\recordings\\a2meter_20261206_153045.pcap",
       counting: true,
+      boss_only: false,
     },
     current: encounter(3, now - seconds * 1000, seconds, false),
     finished: [

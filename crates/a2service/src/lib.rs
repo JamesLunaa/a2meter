@@ -15,6 +15,8 @@ pub use a2combat::EncounterSummary;
 use a2combat::{Config, Engine};
 use serde::Serialize;
 
+pub mod npcdata;
+
 const PUBLISH_EVERY: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone)]
@@ -38,8 +40,12 @@ pub struct Options {
     pub keep_finished: usize,
     /// Receives every fight once it finishes (e.g. to save it).
     pub on_finished: Option<Sender<EncounterSummary>>,
-    /// User-given NPC names by mob code.
+    /// NPC names by mob code (see [`npcdata::names`]).
     pub npc_names: HashMap<u32, String>,
+    /// Mob codes that are (or aren't) bosses (see [`npcdata::bosses`]).
+    pub bosses: HashMap<u32, bool>,
+    /// Count only fights against bosses.
+    pub boss_only: bool,
     /// Start counting fights right away (otherwise paused until [`Service::set_counting`]).
     pub counting: bool,
 }
@@ -67,6 +73,8 @@ pub struct Status {
     pub recording: Option<String>,
     /// Fights are being counted (false while paused).
     pub counting: bool,
+    /// Only boss fights are counted.
+    pub boss_only: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -83,6 +91,8 @@ enum Command {
     Reset,
     Stop,
     NpcNames(HashMap<u32, String>),
+    Bosses(HashMap<u32, bool>),
+    BossOnly(bool),
     Counting(bool),
 }
 
@@ -138,9 +148,19 @@ impl Service {
         let _ = self.tx.send(Command::Counting(on));
     }
 
-    /// Replaces the user-given NPC names (mob code → name).
+    /// Replaces the NPC names (mob code → name).
     pub fn set_npc_names(&self, names: HashMap<u32, String>) {
         let _ = self.tx.send(Command::NpcNames(names));
+    }
+
+    /// Replaces which mob codes are (or aren't) bosses.
+    pub fn set_bosses(&self, bosses: HashMap<u32, bool>) {
+        let _ = self.tx.send(Command::Bosses(bosses));
+    }
+
+    /// Counts only boss fights (on) or every fight (off).
+    pub fn set_boss_only(&self, on: bool) {
+        let _ = self.tx.send(Command::BossOnly(on));
     }
 
     /// Stops capturing (closing the running fight) and waits for the thread.
@@ -206,6 +226,8 @@ impl Worker {
             ..Config::default()
         });
         engine.set_npc_names(opts.npc_names.clone());
+        engine.set_bosses(opts.bosses.clone());
+        engine.set_boss_only(opts.boss_only);
         engine.set_counting(opts.counting);
         Self {
             shared,
@@ -245,6 +267,7 @@ impl Worker {
         self.forwarded = self.engine.finished().len();
         self.seq += 1;
         self.status.counting = self.engine.counting();
+        self.status.boss_only = self.engine.boss_only();
         let snap = Snapshot {
             seq: self.seq,
             status: self.status.clone(),
@@ -276,6 +299,8 @@ impl Worker {
                 Command::Reset => self.engine.close(),
                 Command::Stop => self.stopped = true,
                 Command::NpcNames(names) => self.engine.set_npc_names(names),
+                Command::Bosses(bosses) => self.engine.set_bosses(bosses),
+                Command::BossOnly(on) => self.engine.set_boss_only(on),
                 Command::Counting(on) => self.engine.set_counting(on),
             }
         }

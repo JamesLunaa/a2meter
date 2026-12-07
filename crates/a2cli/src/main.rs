@@ -11,11 +11,12 @@ use std::process::ExitCode;
 
 use a2capture::offline::replay;
 use a2combat::{Config, Engine};
+use a2service::npcdata;
 
 const USAGE: &str = "\
 usage:
-  a2meter-cli [live] [--record] [--out DIR] [--device NAME] [--filter BPF] [--timeout SECS] [--interval SECS]
-  a2meter-cli replay <capture.pcap|pcapng> [--json] [--timeout SECS] [--flows]
+  a2meter-cli [live] [--record] [--out DIR] [--device NAME] [--filter BPF] [--timeout SECS] [--interval SECS] [--boss-only]
+  a2meter-cli replay <capture.pcap|pcapng> [--json] [--timeout SECS] [--flows] [--boss-only]
   a2meter-cli devices
 
 live (default):
@@ -31,6 +32,7 @@ live (default):
 
 common:
   --timeout SECS  idle time that ends a fight (default 10)
+  --boss-only     count only fights against bosses (hits on other NPCs are ignored)
 
 replay:
   --json          print fights as JSON
@@ -90,6 +92,7 @@ fn run_live(mut it: impl Iterator<Item = String>) -> Result<(), String> {
         filter: None,
         timeout_s: 10,
         interval_s: 1,
+        boss_only: false,
     };
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -103,6 +106,7 @@ fn run_live(mut it: impl Iterator<Item = String>) -> Result<(), String> {
             "--filter" => a.filter = Some(value(&mut it, "--filter")?),
             "--timeout" => a.timeout_s = value(&mut it, "--timeout")?,
             "--interval" => a.interval_s = value(&mut it, "--interval")?,
+            "--boss-only" => a.boss_only = true,
             _ => return Err(format!("unknown option {arg}\n\n{USAGE}")),
         }
     }
@@ -111,9 +115,11 @@ fn run_live(mut it: impl Iterator<Item = String>) -> Result<(), String> {
 
 fn run_replay(mut it: impl Iterator<Item = String>) -> Result<(), String> {
     let (mut file, mut json, mut timeout_s, mut flows) = (None, false, 10i64, false);
+    let mut boss_only = false;
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--json" => json = true,
+            "--boss-only" => boss_only = true,
             "--flows" => flows = true,
             "--timeout" => timeout_s = value(&mut it, "--timeout")?,
             _ if arg.starts_with('-') => return Err(format!("unknown option {arg}\n\n{USAGE}")),
@@ -125,6 +131,9 @@ fn run_replay(mut it: impl Iterator<Item = String>) -> Result<(), String> {
         idle_timeout_ms: timeout_s * 1000,
         ..Config::default()
     });
+    engine.set_npc_names(npcdata::names(&Default::default()));
+    engine.set_bosses(npcdata::bosses(&Default::default()));
+    engine.set_boss_only(boss_only);
     let stats = replay(&file, |at, msg| engine.handle(at, msg))
         .map_err(|e| format!("can't read {}: {e}", file.display()))?;
     engine.close();

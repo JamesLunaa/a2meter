@@ -20,7 +20,10 @@
 //! - Party members (from the party list, matched by name since actor ids change per zone)
 //!   are always allies and are listed in every encounter.
 //! - Summons and pets act for their owner (from the NPC spawn).
-//! - NPCs are named by mob code: a user-given name, else "NPC <code>".
+//! - NPCs are named by mob code: a known name, else "NPC <code>".
+//! - Bosses: by mob code when known, else an NPC spawning with at least `boss_hp`. In
+//!   boss-only mode, hits on other NPCs are ignored, and their hits on players and players'
+//!   deaths count only inside a boss fight.
 //! - Buffs given: new effects a player casts on another ally player during an encounter
 //!   (permanent auras excluded).
 
@@ -44,6 +47,9 @@ pub struct Config {
     pub recent_hits: usize,
     /// Longest quiet stretch kept in one encounter while its main target is still in combat.
     pub combat_hold_ms: i64,
+    /// An NPC spawning with at least this much HP is taken for a boss, unless its mob code
+    /// says otherwise (see [`Engine::set_bosses`]).
+    pub boss_hp: u64,
 }
 
 impl Default for Config {
@@ -53,6 +59,7 @@ impl Default for Config {
             heal_window_ms: 1_500,
             recent_hits: 5,
             combat_hold_ms: 60_000,
+            boss_hp: 4_000_000,
         }
     }
 }
@@ -63,6 +70,7 @@ struct Actor {
     player: bool,
     mob_code: Option<u32>,
     owner: Option<u32>,
+    max_hp: u64,
 }
 
 /// Per-ally stats inside one encounter.
@@ -190,8 +198,12 @@ pub struct Engine {
     /// Party member nicknames, from the latest party list.
     party: HashSet<String>,
     self_name: Option<String>,
-    /// User-given NPC names by mob code.
+    /// NPC names by mob code.
     npc_names: HashMap<u32, String>,
+    /// Mob codes known to be (true) or not be (false) bosses.
+    bosses: HashMap<u32, bool>,
+    /// Only fights against bosses are counted.
+    boss_only: bool,
     /// Effect instances currently on each actor (to spot new buffs).
     effects: HashMap<u32, HashSet<u32>>,
     /// NPCs the game says are in combat (combat start without an end yet).
@@ -221,6 +233,8 @@ impl Engine {
             party: HashSet::new(),
             self_name: None,
             npc_names: HashMap::new(),
+            bosses: HashMap::new(),
+            boss_only: false,
             effects: HashMap::new(),
             in_combat: HashSet::new(),
             dead_npcs: HashSet::new(),
@@ -304,6 +318,40 @@ impl Engine {
             }
         }
         self.npc_names = names;
+    }
+
+    /// Sets which mob codes are (or aren't) bosses; other NPCs are judged by their HP.
+    pub fn set_bosses(&mut self, bosses: HashMap<u32, bool>) {
+        self.bosses = bosses;
+    }
+
+    pub fn boss_only(&self) -> bool {
+        self.boss_only
+    }
+
+    /// Counts only fights against bosses: hits on other NPCs are ignored, and nothing but a
+    /// boss starts a fight.
+    pub fn set_boss_only(&mut self, on: bool) {
+        self.boss_only = on;
+    }
+
+    /// Whether an NPC is a boss: by its mob code if known, else by its HP at spawn.
+    pub fn is_boss(&self, id: u32) -> bool {
+        let Some(a) = self.actors.get(&id) else {
+            return false;
+        };
+        let Some(code) = a.mob_code else {
+            return false;
+        };
+        self.bosses
+            .get(&code)
+            .copied()
+            .unwrap_or(a.max_hp >= self.cfg.boss_hp)
+    }
+
+    /// In boss-only mode, an NPC that isn't a boss.
+    fn ignored(&self, npc: u32) -> bool {
+        self.boss_only && self.is_npc(npc) && !self.is_boss(npc)
     }
 
     /// The player (or NPC) a summon ultimately belongs to; the actor itself otherwise.
@@ -421,24 +469,7 @@ impl Engine {
                 if self.self_id.is_some_and(|old| old != id.actor) {
                     self.new_zone();
                 }
-                self.set_name(id.actor, &id.nickname, true);
-                self.self_id = Some(id.actor);
-                self.self_name = Some(id.nickname.clone());
-                // an older id of yours (e.g. from a party list sent in another zone)
-                let stale: Vec<u32> = self
-                    .actors
-                    .iter()
-                    .filter(|(k, a)| {
-                        **k != id.actor && a.name.as_deref() == Some(id.nickname.as_str())
-                    })
-                    .map(|(k, _)| *k)
-                    .collect();
-                for k in stale {
-                    self.actors.remove(&k);
-                    self.allies.remove(&k);
-                }
-                self.allies.insert(id.actor);
-                self.enemies.remove(&id.actor);
+                self.set_self(id.actor, &id.nickname);
             }
             Message::OtherIdentity(id) => {
                 self.set_name(id.actor, &id.nickname, true);
@@ -464,6 +495,7 @@ impl Engine {
                 *a = Actor {
                     mob_code: Some(s.mob_code),
                     owner: s.owner,
+                    max_hp: s.max_hp,
                     ..Actor::default()
                 };
                 self.hp.insert(s.actor, s.hp as i64);
@@ -532,6 +564,25 @@ impl Engine {
         }
     }
 
+    fn set_self(&mut self, actor: u32, nickname: &str) {
+        self.set_name(actor, nickname, true);
+        self.self_id = Some(actor);
+        self.self_name = Some(nickname.to_owned());
+        // an older id of yours (e.g. from a party list sent in another zone)
+        let stale: Vec<u32> = self
+            .actors
+            .iter()
+            .filter(|(k, a)| **k != actor && a.name.as_deref() == Some(nickname))
+            .map(|(k, _)| *k)
+            .collect();
+        for k in stale {
+            self.actors.remove(&k);
+            self.allies.remove(&k);
+        }
+        self.allies.insert(actor);
+        self.enemies.remove(&actor);
+    }
+
     fn set_name(&mut self, id: u32, name: &str, player: bool) {
         let a = self.actors.entry(id).or_default();
         a.name = Some(name.to_owned());
@@ -566,15 +617,26 @@ impl Engine {
         }
         for m in members {
             self.party.insert(m.nickname.clone());
-            // the id is only good in the zone the list came from; names stay valid
-            if m.actor != 0
-                && self.self_id != Some(m.actor)
-                && self.self_name.as_deref() != Some(m.nickname.as_str())
-            {
-                let known = self.actors.get(&m.actor).and_then(|a| a.name.as_deref());
-                if known.is_none_or(|n| n == m.nickname) {
-                    self.set_name(m.actor, &m.nickname, true);
+            if m.actor == 0 || self.self_id == Some(m.actor) {
+                continue;
+            }
+            if self.self_name.as_deref() == Some(m.nickname.as_str()) {
+                // You under an unnamed id that is fighting right now: this zone's identity
+                // message was missed (e.g. the capture started late), so this is you.
+                if !self.actors.contains_key(&m.actor)
+                    && self
+                        .current
+                        .as_ref()
+                        .is_some_and(|enc| enc.stats.contains_key(&m.actor))
+                {
+                    self.set_self(m.actor, &m.nickname);
                 }
+                continue;
+            }
+            // the id is only good in the zone the list came from; names stay valid
+            let known = self.actors.get(&m.actor).and_then(|a| a.name.as_deref());
+            if known.is_none_or(|n| n == m.nickname) {
+                self.set_name(m.actor, &m.nickname, true);
             }
         }
         let members: Vec<u32> = self.party_members().collect();
@@ -665,7 +727,10 @@ impl Engine {
         match d.outcome() {
             Outcome::Nothing => {}
             Outcome::Evaded => {
-                if self.allies.contains(&d.source) && !self.allies.contains(&d.target) {
+                if self.allies.contains(&d.source)
+                    && !self.allies.contains(&d.target)
+                    && !self.ignored(d.target)
+                {
                     self.enemies.insert(d.target);
                     let s = self.stats(at, d.source);
                     s.attempts += 1;
@@ -687,13 +752,20 @@ impl Engine {
             (false, true) => {
                 // a player (or a summon, already credited to its owner) hitting an NPC; hits
                 // arriving after its death message (in flight) don't start a new fight
-                if !self.enemies.contains(&source) && !self.dead_npcs.contains(&target) {
+                if !self.enemies.contains(&source)
+                    && !self.dead_npcs.contains(&target)
+                    && !self.ignored(target)
+                {
                     self.allies.insert(source);
                     self.damage_dealt(at, source, target, amount, hit);
                 }
                 return;
             }
             (true, false) => {
+                // in boss-only mode, other NPCs' hits count only inside a boss fight
+                if self.current.is_none() && self.ignored(source) {
+                    return;
+                }
                 self.enemies.insert(source);
                 if self.allies.contains(&target) || self.is_player(target) {
                     self.allies.insert(target);
@@ -912,6 +984,10 @@ impl Engine {
         // allied players only (summons and unknown actors aren't listed)
         let summon = self.owner_of(actor) != actor;
         if !self.allies.contains(&actor) || self.is_npc(actor) || summon {
+            return;
+        }
+        // in boss-only mode a death doesn't start a fight
+        if self.boss_only && self.current.is_none() {
             return;
         }
         let names: Vec<HitRecord> = self

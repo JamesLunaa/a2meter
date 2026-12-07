@@ -1,10 +1,12 @@
 //! Live capture (Npcap on Windows, libpcap elsewhere). Receive-only: nothing is ever sent.
 //!
 //! On Windows the capture filter follows the game: it only lets through TCP traffic to the
-//! servers `AION2.exe` is connected to, re-checked every couple of seconds (zone changes can
-//! open new connections). Elsewhere, pass a BPF filter.
+//! servers `AION2.exe` is connected to, re-checked every couple of seconds. A zone change
+//! (e.g. entering a dungeon) can open a connection to a new server and send your character's
+//! identity in its first packets, before the next re-check, so the filter also lets through
+//! the servers' /16 networks and ports. Elsewhere, pass a BPF filter.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -26,6 +28,7 @@ pub struct Live {
     save: Option<pcap::Savefile>,
     follow_game: bool,
     servers: Vec<IpAddr>,
+    filter: String,
     last_refresh: Instant,
     pub packets: u64,
 }
@@ -80,12 +83,31 @@ fn find_device(wanted: Option<&str>, game: &[Connection]) -> Result<pcap::Device
         .ok_or_else(|| "no usable capture device found (see --list-devices)".into())
 }
 
-fn server_filter(servers: &[IpAddr]) -> String {
+/// Lets through the game servers, their /16 networks (IPv4) and their ports, so a new server
+/// of the same game is seen from its first packet. Other traffic that matches is dropped by
+/// the game-flow detection in [`GameStreams`].
+fn server_filter(servers: &[SocketAddr]) -> String {
     if servers.is_empty() {
         return MATCH_NOTHING.into();
     }
-    let hosts: Vec<String> = servers.iter().map(|ip| format!("host {ip}")).collect();
-    format!("tcp and ({})", hosts.join(" or "))
+    let mut terms: Vec<String> = servers
+        .iter()
+        .map(|s| match s.ip() {
+            IpAddr::V4(ip) => {
+                let [a, b, ..] = ip.octets();
+                format!("net {a}.{b}.0.0/16")
+            }
+            IpAddr::V6(ip) => format!("host {ip}"),
+        })
+        .chain(servers.iter().map(|s| format!("port {}", s.port())))
+        .collect();
+    terms.sort();
+    terms.dedup();
+    format!("tcp and ({})", terms.join(" or "))
+}
+
+fn remotes(conns: &[Connection]) -> Vec<SocketAddr> {
+    conns.iter().map(|(_, remote)| *remote).collect()
 }
 
 fn servers_of(conns: &[Connection]) -> Vec<IpAddr> {
@@ -118,7 +140,7 @@ impl Live {
             .map_err(|e| format!("can't open capture on {name}: {e}"))?;
         let follow_game = filter.is_none();
         let servers = servers_of(game);
-        let expr = filter.map_or_else(|| server_filter(&servers), str::to_owned);
+        let expr = filter.map_or_else(|| server_filter(&remotes(game)), str::to_owned);
         cap.filter(&expr, true)
             .map_err(|e| format!("bad capture filter {expr:?}: {e}"))?;
         let save = record
@@ -136,6 +158,7 @@ impl Live {
             save,
             follow_game,
             servers,
+            filter: expr,
             last_refresh: Instant::now(),
             packets: 0,
         })
@@ -180,14 +203,18 @@ impl Live {
 
     fn refresh(&mut self) -> Result<(), String> {
         self.last_refresh = Instant::now();
-        let servers = servers_of(&procnet::game_connections());
+        let conns = procnet::game_connections();
         // keep the last known servers if the game briefly has no connection (zone change)
-        if !servers.is_empty() && servers != self.servers {
-            let expr = server_filter(&servers);
+        if conns.is_empty() {
+            return Ok(());
+        }
+        self.servers = servers_of(&conns);
+        let expr = server_filter(&remotes(&conns));
+        if expr != self.filter {
             self.cap
                 .filter(&expr, true)
                 .map_err(|e| format!("bad capture filter {expr:?}: {e}"))?;
-            self.servers = servers;
+            self.filter = expr;
         }
         Ok(())
     }
@@ -207,13 +234,7 @@ mod tests {
     #[test]
     fn filters() {
         assert_eq!(server_filter(&[]), MATCH_NOTHING);
-        let a: IpAddr = "203.0.113.7".parse().unwrap();
-        let b: IpAddr = "198.51.100.2".parse().unwrap();
-        assert_eq!(
-            server_filter(&[a, b]),
-            "tcp and (host 203.0.113.7 or host 198.51.100.2)"
-        );
-        let conns = [
+        let conns: [Connection; 3] = [
             (
                 "192.168.1.2:5000".parse().unwrap(),
                 "203.0.113.7:7777".parse().unwrap(),
@@ -222,7 +243,17 @@ mod tests {
                 "192.168.1.2:5001".parse().unwrap(),
                 "203.0.113.7:7778".parse().unwrap(),
             ),
+            (
+                "192.168.1.2:5002".parse().unwrap(),
+                "[2001:db8::1]:7777".parse().unwrap(),
+            ),
         ];
-        assert_eq!(servers_of(&conns), vec![a]);
+        assert_eq!(
+            server_filter(&remotes(&conns)),
+            "tcp and (host 2001:db8::1 or net 203.0.0.0/16 or port 7777 or port 7778)"
+        );
+        let a: IpAddr = "203.0.113.7".parse().unwrap();
+        let b: IpAddr = "2001:db8::1".parse().unwrap();
+        assert_eq!(servers_of(&conns), vec![a, b]);
     }
 }

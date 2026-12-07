@@ -10,6 +10,7 @@ publish.workspace = true
 a2capture = { path = "../a2capture" }
 a2combat = { path = "../a2combat" }
 serde = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 a2proto = { path = "../a2proto" }

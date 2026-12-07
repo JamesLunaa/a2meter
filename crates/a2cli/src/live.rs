@@ -16,6 +16,7 @@ pub struct LiveArgs {
     pub device: Option<String>,
     pub filter: Option<String>,
     pub timeout_s: i64,
+    pub boss_only: bool,
     pub interval_s: u64,
 }
 
@@ -65,7 +66,9 @@ pub fn run(args: LiveArgs) -> Result<(), String> {
         idle_timeout_s: args.timeout_s,
         keep_finished: usize::MAX,
         on_finished: None,
-        npc_names: Default::default(),
+        npc_names: a2service::npcdata::names(&Default::default()),
+        bosses: a2service::npcdata::bosses(&Default::default()),
+        boss_only: args.boss_only,
         counting: true,
     });
 

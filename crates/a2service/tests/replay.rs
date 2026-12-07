@@ -69,6 +69,8 @@ fn replays_a_recording() {
         keep_finished: 10,
         on_finished: Some(tx),
         npc_names: Default::default(),
+        bosses: Default::default(),
+        boss_only: false,
         counting: true,
     });
     let started = Instant::now();

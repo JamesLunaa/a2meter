@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import {
+  setBossOnly,
   setClickThrough,
   setCounting,
+  setOverlayMetric,
   setOverlayOpacity,
   toggleView,
   useNotice,
@@ -32,9 +34,25 @@ function wheelOpacity(e: WheelEvent) {
   setOpacity(settings.value.overlay_opacity + (e.deltaY < 0 ? 0.05 : -0.05));
 }
 
+const showDamage = computed(() => settings.value.overlay_metric === "damage");
+function toggleMetric() {
+  const metric = showDamage.value ? "dps" : "damage";
+  settings.value.overlay_metric = metric;
+  setOverlayMetric(metric);
+}
+
+const bossOnly = computed(() => settings.value.boss_only);
+function toggleBossOnly() {
+  settings.value.boss_only = !bossOnly.value;
+  setBossOnly(settings.value.boss_only);
+}
+
 const counting = computed(() => snap.value?.status.counting ?? true);
 const idleText = computed(() => {
   if (!counting.value) return "Paused";
+  if (bossOnly.value && snap.value?.status.state !== "waiting_for_game" && snap.value?.status.state !== "error") {
+    return "Waiting for a boss…";
+  }
   switch (snap.value?.status.state) {
     case "waiting_for_game": return "Waiting for Aion 2…";
     case "error": return "Error, open the window for details";
@@ -55,6 +73,17 @@ const idleText = computed(() => {
         <span class="num" data-tauri-drag-region>{{ short(fight.total_damage) }}</span>
       </template>
       <span v-else class="target muted" data-tauri-drag-region>{{ idleText }}</span>
+      <button
+        class="metric"
+        :title="showDamage ? 'Showing total damage (click for DPS)' : 'Showing DPS (click for total damage)'"
+        @click="toggleMetric"
+      >{{ showDamage ? "DMG" : "DPS" }}</button>
+      <button
+        class="icon boss"
+        :class="{ on: bossOnly }"
+        :title="bossOnly ? 'Boss fights only: other NPCs are ignored (click to count all fights)' : 'Counting all fights (click for boss fights only)'"
+        @click="toggleBossOnly"
+      >{{ bossOnly ? "★" : "☆" }}</button>
       <button
         class="icon"
         :class="{ on: !counting }"
@@ -97,7 +126,7 @@ const idleText = computed(() => {
     >
       <span class="rank muted">{{ i + 1 }}</span>
       <span class="name">{{ p.name }}</span>
-      <span class="num">{{ num(p.dps) }}</span>
+      <span class="num">{{ showDamage ? short(p.damage) : num(p.dps) }}</span>
       <span class="num share muted">{{ Math.round(p.share * 100) }}%</span>
     </div>
   </div>
@@ -148,6 +177,21 @@ const idleText = computed(() => {
 }
 .icon:hover {
   opacity: 1;
+}
+.metric {
+  background: none;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 3px;
+  padding: 0 3px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.metric:hover {
+  color: inherit;
+}
+.icon.boss.on {
+  color: var(--accent);
 }
 .lock.on,
 .icon.on {

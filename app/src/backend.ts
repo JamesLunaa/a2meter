@@ -2,7 +2,7 @@
 // can be developed in a normal browser (`npm run dev`).
 import { onMounted, onUnmounted, ref, type Ref } from "vue";
 import { encounter, mockSnapshot } from "./mock";
-import type { Encounter, FightMeta, HistoryFilter, HistoryPage, Settings, Snapshot, ViewState } from "./types";
+import type { Encounter, FightMeta, HistoryFilter, HistoryPage, OverlayMetric, Settings, Snapshot, ViewState } from "./types";
 
 export const inTauri = "__TAURI_INTERNALS__" in window;
 
@@ -12,10 +12,12 @@ const defaultSettings: Settings = {
   device: null,
   overlay_opacity: 0.85,
   overlay_scale: 1,
+  overlay_metric: "dps",
   start_in_overlay: false,
   hotkeys: { toggle_view: "Ctrl+Shift+M", click_through: "Ctrl+Shift+L", reset: "Ctrl+Shift+R", counting: "Ctrl+Shift+P" },
   history_days: 0,
   start_paused: false,
+  boss_only: false,
 };
 let mockSettings = structuredClone(defaultSettings);
 let mockView: ViewState = { click_through: false };
@@ -99,6 +101,18 @@ export async function saveSettings(settings: Settings): Promise<void> {
 export async function setOverlayOpacity(opacity: number): Promise<void> {
   if (inTauri) return invoke("set_overlay_opacity", { opacity });
   mockSettings.overlay_opacity = opacity;
+}
+
+export async function setOverlayMetric(metric: OverlayMetric): Promise<void> {
+  if (inTauri) return invoke("set_overlay_metric", { metric });
+  mockSettings.overlay_metric = metric;
+}
+
+/** Count only boss fights (true) or every fight (false). */
+export async function setBossOnly(on: boolean): Promise<void> {
+  if (inTauri) return invoke("set_boss_only", { on });
+  mockSettings.boss_only = on;
+  mockNotices.forEach((show) => show(on ? "Boss only: other NPCs are ignored" : "Counting all fights"));
 }
 
 /** Start (true) or pause (false) counting fights. */
@@ -212,6 +226,16 @@ export function onHistoryChange(onChange: () => void) {
     historyChanged.delete(onChange);
     stop?.();
   });
+}
+
+/** Marks an NPC (by mob code) as a boss or not; null goes back to automatic. */
+export async function markBoss(code: number, boss: boolean | null): Promise<void> {
+  if (inTauri) await invoke("mark_boss", { code, boss });
+}
+
+/** Saves your NPC names and boss marks to a file; returns its path. */
+export async function exportNpcs(): Promise<string> {
+  return inTauri ? invoke<string>("export_npcs") : "a2meter-npc-names.json";
 }
 
 /** Names an NPC by mob code, in live fights and saved history ("" resets it). */
