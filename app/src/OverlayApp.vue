@@ -6,6 +6,7 @@ import {
   setCounting,
   setOverlayMetric,
   setOverlayOpacity,
+  setOverlaySort,
   toggleView,
   useNotice,
   useSettings,
@@ -13,6 +14,7 @@ import {
   useViewState,
 } from "./backend";
 import { dur, num, short } from "./format";
+import type { OverlaySort, PlayerRow } from "./types";
 
 const snap = useSnapshot();
 const settings = useSettings();
@@ -20,7 +22,26 @@ const view = useViewState();
 const notice = useNotice();
 
 const fight = computed(() => snap.value?.current ?? snap.value?.finished[0] ?? null);
-const rows = computed(() => (fight.value?.players ?? []).filter((p) => p.damage > 0 || p.heal_effective > 0).slice(0, 8));
+// ranked by the chosen column; the bar behind a row is its share of that column
+const sortBy: Record<OverlaySort, (p: PlayerRow) => number> = {
+  damage: (p) => p.damage,
+  heal: (p) => p.heal_effective,
+  taken: (p) => p.damage_taken,
+};
+const sort = computed(() => settings.value.overlay_sort);
+function setSort(s: OverlaySort) {
+  settings.value.overlay_sort = s;
+  setOverlaySort(s);
+}
+const rows = computed(() => {
+  const key = sortBy[sort.value];
+  const active = (fight.value?.players ?? []).filter((p) => p.damage > 0 || p.heal_effective > 0 || p.damage_taken > 0);
+  const total = active.reduce((sum, p) => sum + key(p), 0);
+  return [...active]
+    .sort((a, b) => key(b) - key(a))
+    .slice(0, 8)
+    .map((p) => ({ p, share: total > 0 ? key(p) / total : 0 }));
+});
 // opacity: applied at once, saved shortly after the last change
 const showOpacity = ref(false);
 let saving: number | undefined;
@@ -117,17 +138,30 @@ const idleText = computed(() => {
       />
       <span class="num">{{ Math.round(settings.overlay_opacity * 100) }}%</span>
     </div>
+    <div v-if="rows.length" class="row head muted">
+      <span></span>
+      <span></span>
+      <button class="col" :class="{ on: sort === 'damage' }" title="Rank by damage" @click="setSort('damage')">
+        {{ showDamage ? "Damage" : "DPS" }}
+      </button>
+      <button class="col" :class="{ on: sort === 'heal' }" title="Rank by effective healing (overheal excluded)" @click="setSort('heal')">
+        {{ showDamage ? "Heal" : "HPS" }}
+      </button>
+      <button class="col" :class="{ on: sort === 'taken' }" title="Rank by damage taken" @click="setSort('taken')">Taken</button>
+    </div>
     <div
-      v-for="(p, i) in rows"
+      v-for="({ p, share }, i) in rows"
       :key="p.id"
       class="row share-row"
       :class="{ self: p.is_self, stale: !snap?.current }"
-      :style="{ '--share': `${(p.share * 100).toFixed(1)}%` }"
+      :style="{ '--share': `${(share * 100).toFixed(1)}%` }"
+      :title="`${Math.round(share * 100)}% of the party's ${sort === 'damage' ? 'damage' : sort === 'heal' ? 'healing' : 'damage taken'}`"
     >
       <span class="rank muted">{{ i + 1 }}</span>
       <span class="name">{{ p.name }}</span>
-      <span class="num">{{ showDamage ? short(p.damage) : num(p.dps) }}</span>
-      <span class="num share muted">{{ Math.round(p.share * 100) }}%</span>
+      <span class="num" :class="{ dim: sort !== 'damage' }">{{ showDamage ? short(p.damage) : num(p.dps) }}</span>
+      <span class="num" :class="{ dim: sort !== 'heal' }">{{ showDamage ? short(p.heal_effective) : num(p.hps) }}</span>
+      <span class="num" :class="{ dim: sort !== 'taken' }">{{ short(p.damage_taken) }}</span>
     </div>
   </div>
 </template>
@@ -211,7 +245,7 @@ const idleText = computed(() => {
 }
 .row {
   display: grid;
-  grid-template-columns: 16px 1fr auto 34px;
+  grid-template-columns: 16px 1fr 58px 50px 46px;
   gap: 6px;
   padding: 3px 8px;
   font-size: 12.5px;
@@ -225,7 +259,26 @@ const idleText = computed(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.share {
-  font-size: 11px;
+.row.head {
+  padding-top: 2px;
+  padding-bottom: 0;
+  font-size: 10.5px;
+  text-shadow: none;
+}
+.col {
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: right;
+  font-size: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.col:hover,
+.col.on {
+  color: var(--accent);
+}
+.dim {
+  opacity: 0.7;
 }
 </style>

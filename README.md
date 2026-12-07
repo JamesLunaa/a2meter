@@ -16,7 +16,7 @@ A passive combat meter for **Aion 2** (global servers) on Windows. It reads the 
 - **Damage vs one target:** see a fight against just the boss or any single enemy.
 - **Fight history:** every fight saved locally; filter, delete, or compare two fights side by side.
 - **Party aware:** your real party from the game, summon and pet damage credited to their owner.
-- **Overlay:** transparent, always on top, click-through, adjustable opacity; switch to the full window with a hotkey.
+- **Overlay:** damage, healing and damage taken per player, ranked by the column you click (tank and healer at a glance); transparent, always on top, click-through, adjustable opacity; switch to the full window with a hotkey.
 - **Start / Pause:** count only the fights you care about, e.g. a boss.
 - **NPC and boss names:** the game only sends NPC codes; names for dungeon bosses and many named NPCs ship with the app (from [MetaBot.GG](https://metabot.gg/en/aion-2/dungeons)), and you can name any other target once and it sticks.
 - **Boss fights only:** optionally count only boss fights (the ☆ button on the overlay); hits on other NPCs are ignored.

@@ -34,6 +34,18 @@ pub enum OverlayMetric {
     Damage,
 }
 
+/// Which overlay column ranks the players.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OverlaySort {
+    #[default]
+    Damage,
+    /// Effective healing.
+    Heal,
+    /// Damage taken.
+    Taken,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -44,6 +56,7 @@ pub struct Settings {
     pub overlay_opacity: f64,
     pub overlay_scale: f64,
     pub overlay_metric: OverlayMetric,
+    pub overlay_sort: OverlaySort,
     /// Open the overlay instead of the main window at startup.
     pub start_in_overlay: bool,
     pub hotkeys: Hotkeys,
@@ -64,6 +77,7 @@ impl Default for Settings {
             overlay_opacity: 0.85,
             overlay_scale: 1.0,
             overlay_metric: OverlayMetric::Dps,
+            overlay_sort: OverlaySort::Damage,
             start_in_overlay: false,
             hotkeys: Hotkeys::default(),
             history_days: 0,
@@ -127,6 +141,7 @@ mod tests {
         .unwrap();
         let s = s.sanitized();
         assert_eq!(s.overlay_metric, OverlayMetric::Damage);
+        assert_eq!(s.overlay_sort, OverlaySort::Damage);
         assert_eq!(s.idle_timeout_s, 120);
         assert_eq!(s.hotkeys.reset, "Alt+F9");
         assert_eq!(s.hotkeys.toggle_view, "Ctrl+Shift+M");
