@@ -64,6 +64,7 @@ dependencies = [
  "a2proto",
  "etherparse",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

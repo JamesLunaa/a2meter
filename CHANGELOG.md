@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- Boss and NPC names ship with the app (dungeon bosses and many named NPCs, from MetaBot.GG).
+- Boss fights only: the ☆ button on the overlay (or Settings) counts only fights against bosses; hits on other NPCs are ignored. Bosses come from the names list, else NPCs with at least 4M HP; mark one as a boss or not with ☆/★ in the fight header.
+- Settings → NPC names → Export saves your NPC names and boss marks to a file, so they can be added to the shipped list.
+- Console version: `--boss-only`.
 - Overlay: switch between DPS and total damage per player (the DPS/DMG button in the overlay bar, or Settings → Overlay).
 
 ### Fixed

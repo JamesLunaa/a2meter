@@ -17,6 +17,7 @@ const defaultSettings: Settings = {
   hotkeys: { toggle_view: "Ctrl+Shift+M", click_through: "Ctrl+Shift+L", reset: "Ctrl+Shift+R", counting: "Ctrl+Shift+P" },
   history_days: 0,
   start_paused: false,
+  boss_only: false,
 };
 let mockSettings = structuredClone(defaultSettings);
 let mockView: ViewState = { click_through: false };
@@ -105,6 +106,13 @@ export async function setOverlayOpacity(opacity: number): Promise<void> {
 export async function setOverlayMetric(metric: OverlayMetric): Promise<void> {
   if (inTauri) return invoke("set_overlay_metric", { metric });
   mockSettings.overlay_metric = metric;
+}
+
+/** Count only boss fights (true) or every fight (false). */
+export async function setBossOnly(on: boolean): Promise<void> {
+  if (inTauri) return invoke("set_boss_only", { on });
+  mockSettings.boss_only = on;
+  mockNotices.forEach((show) => show(on ? "Boss only: other NPCs are ignored" : "Counting all fights"));
 }
 
 /** Start (true) or pause (false) counting fights. */
@@ -218,6 +226,16 @@ export function onHistoryChange(onChange: () => void) {
     historyChanged.delete(onChange);
     stop?.();
   });
+}
+
+/** Marks an NPC (by mob code) as a boss or not; null goes back to automatic. */
+export async function markBoss(code: number, boss: boolean | null): Promise<void> {
+  if (inTauri) await invoke("mark_boss", { code, boss });
+}
+
+/** Saves your NPC names and boss marks to a file; returns its path. */
+export async function exportNpcs(): Promise<string> {
+  return inTauri ? invoke<string>("export_npcs") : "a2meter-npc-names.json";
 }
 
 /** Names an NPC by mob code, in live fights and saved history ("" resets it). */

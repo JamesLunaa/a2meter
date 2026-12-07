@@ -2,13 +2,13 @@
 
 import argparse
 
-from a2tools import decompress, diff, dump, entropy, find, frames, near_marker, streams
+from a2tools import decompress, diff, dump, entropy, find, frames, near_marker, npcnames, streams
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="a2", description="Aion 2 capture analysis tools")
     sub = parser.add_subparsers(dest="command", metavar="<command>")
-    for module in (streams, dump, entropy, decompress, frames, find, near_marker, diff):
+    for module in (streams, dump, entropy, decompress, frames, find, near_marker, diff, npcnames):
         module.add_parser(sub)
     return parser
 

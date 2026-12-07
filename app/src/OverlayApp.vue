@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import {
+  setBossOnly,
   setClickThrough,
   setCounting,
   setOverlayMetric,
@@ -40,9 +41,18 @@ function toggleMetric() {
   setOverlayMetric(metric);
 }
 
+const bossOnly = computed(() => settings.value.boss_only);
+function toggleBossOnly() {
+  settings.value.boss_only = !bossOnly.value;
+  setBossOnly(settings.value.boss_only);
+}
+
 const counting = computed(() => snap.value?.status.counting ?? true);
 const idleText = computed(() => {
   if (!counting.value) return "Paused";
+  if (bossOnly.value && snap.value?.status.state !== "waiting_for_game" && snap.value?.status.state !== "error") {
+    return "Waiting for a boss…";
+  }
   switch (snap.value?.status.state) {
     case "waiting_for_game": return "Waiting for Aion 2…";
     case "error": return "Error, open the window for details";
@@ -68,6 +78,12 @@ const idleText = computed(() => {
         :title="showDamage ? 'Showing total damage (click for DPS)' : 'Showing DPS (click for total damage)'"
         @click="toggleMetric"
       >{{ showDamage ? "DMG" : "DPS" }}</button>
+      <button
+        class="icon boss"
+        :class="{ on: bossOnly }"
+        :title="bossOnly ? 'Boss fights only: other NPCs are ignored (click to count all fights)' : 'Counting all fights (click for boss fights only)'"
+        @click="toggleBossOnly"
+      >{{ bossOnly ? "★" : "☆" }}</button>
       <button
         class="icon"
         :class="{ on: !counting }"
@@ -173,6 +189,9 @@ const idleText = computed(() => {
 }
 .metric:hover {
   color: inherit;
+}
+.icon.boss.on {
+  color: var(--accent);
 }
 .lock.on,
 .icon.on {

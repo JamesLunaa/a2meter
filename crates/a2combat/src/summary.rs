@@ -20,6 +20,9 @@ pub struct EncounterSummary {
     /// The main target is a player.
     #[serde(default)]
     pub pvp: bool,
+    /// The main target is a boss.
+    #[serde(default)]
+    pub main_target_boss: bool,
     pub total_damage: u64,
     pub players: Vec<PlayerRow>,
     pub deaths: Vec<DeathRecord>,
@@ -34,6 +37,8 @@ pub struct TargetSummary {
     pub id: u32,
     pub name: String,
     pub mob_code: Option<u32>,
+    #[serde(default)]
+    pub boss: bool,
     pub damage: u64,
     /// First to last hit on this target (at least one second).
     pub duration_s: f64,
@@ -215,6 +220,7 @@ pub(crate) fn build(engine: &Engine, enc: &Encounter, finished: bool) -> Encount
         finished,
         main_target: main.map(|id| engine.name(id)),
         main_target_code: main.and_then(|id| engine.mob_code(id)),
+        main_target_boss: main.is_some_and(|id| engine.is_boss(id)),
         pvp: main.is_some_and(|id| engine.is_player(id)),
         total_damage,
         players,
@@ -259,6 +265,7 @@ fn targets(engine: &Engine, enc: &Encounter) -> Vec<TargetSummary> {
                 id,
                 name: engine.name(id),
                 mob_code: engine.mob_code(id),
+                boss: engine.is_boss(id),
                 damage,
                 duration_s,
                 players,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { deleteAllFights, getSettings, saveSettings } from "../backend";
+import { deleteAllFights, exportNpcs, getSettings, saveSettings } from "../backend";
 import type { Settings } from "../types";
 
 const props = defineProps<{ settings: Settings }>();
@@ -22,6 +22,14 @@ async function deleteHistory() {
   try {
     await deleteAllFights();
     message.value = "Fight history deleted.";
+  } catch (e) {
+    message.value = String(e);
+  }
+}
+
+async function exportNames() {
+  try {
+    message.value = `Saved your NPC names and boss marks to ${await exportNpcs()}`;
   } catch (e) {
     message.value = String(e);
   }
@@ -51,6 +59,21 @@ async function save() {
         <input v-model="draft.start_paused" type="checkbox" />
         Start with counting paused (press Start or the hotkey when a fight you care about begins)
       </label>
+      <label>
+        <input v-model="draft.boss_only" type="checkbox" />
+        Boss fights only (hits on other NPCs are ignored; also ☆ on the overlay)
+      </label>
+    </fieldset>
+
+    <fieldset>
+      <legend>NPC names</legend>
+      <p class="muted">
+        Boss and NPC names come from MetaBot.GG (metabot.gg/en/aion-2), read from the AION 2 client.
+        Name others from a fight's header (✎) and mark bosses there (★).
+      </p>
+      <div>
+        <button type="button" @click="exportNames">Export my names and boss marks</button>
+      </div>
     </fieldset>
 
     <fieldset>

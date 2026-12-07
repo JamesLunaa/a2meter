@@ -79,6 +79,8 @@ export interface TargetSummary {
   id: number;
   name: string;
   mob_code: number | null;
+  /** Missing in fights saved by older versions. */
+  boss?: boolean;
   damage: number;
   /** First to last hit on this target. */
   duration_s: number;
@@ -95,6 +97,8 @@ export interface Encounter {
   /** Mob code when the main target is an NPC (for naming it). */
   main_target_code: number | null;
   pvp: boolean;
+  /** The main target is a boss. Missing in fights saved by older versions. */
+  main_target_boss?: boolean;
   total_damage: number;
   players: PlayerRow[];
   deaths: DeathRecord[];
@@ -114,6 +118,8 @@ export interface Status {
   recording: string | null;
   /** Fights are being counted (false while paused). */
   counting: boolean;
+  /** Only boss fights are counted. */
+  boss_only: boolean;
 }
 
 export interface Snapshot {
@@ -144,6 +150,7 @@ export interface Settings {
   hotkeys: Hotkeys;
   history_days: number;
   start_paused: boolean;
+  boss_only: boolean;
 }
 
 /** One saved fight in the history list. */

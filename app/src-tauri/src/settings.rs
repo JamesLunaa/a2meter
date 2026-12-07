@@ -51,6 +51,8 @@ pub struct Settings {
     pub history_days: u32,
     /// Start with counting paused (e.g. to count only boss fights).
     pub start_paused: bool,
+    /// Count only fights against bosses (hits on other NPCs are ignored).
+    pub boss_only: bool,
 }
 
 impl Default for Settings {
@@ -66,6 +68,7 @@ impl Default for Settings {
             hotkeys: Hotkeys::default(),
             history_days: 0,
             start_paused: false,
+            boss_only: false,
         }
     }
 }

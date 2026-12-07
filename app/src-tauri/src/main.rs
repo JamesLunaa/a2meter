@@ -8,16 +8,17 @@
 
 mod settings;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use a2service::{EncounterSummary, Options, Service, Snapshot, Source};
+use a2service::{EncounterSummary, Options, Service, Snapshot, Source, npcdata};
 use a2store::{Filter, Page, Store};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use settings::{OverlayMetric, Settings};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
@@ -42,9 +43,10 @@ struct AppState {
     history: History,
     /// Every service sends its finished fights here; the saver thread stores them.
     fights_tx: Sender<EncounterSummary>,
-    /// User-given NPC names by mob code, saved in `npc_names_path`.
-    npc_names: Mutex<HashMap<u32, String>>,
+    /// The user's NPC names and boss marks, saved in `npc_names_path` / `npc_bosses_path`.
+    npcs: Mutex<UserNpcs>,
     npc_names_path: PathBuf,
+    npc_bosses_path: PathBuf,
     settings: Mutex<Settings>,
     settings_path: PathBuf,
     recordings: PathBuf,
@@ -52,6 +54,13 @@ struct AppState {
     /// Fights are being counted (the Start/Pause state).
     counting: AtomicBool,
     hotkeys: Mutex<Vec<(Shortcut, Action)>>,
+}
+
+/// NPC names and boss marks the user gave, by mob code (they win over the bundled list).
+#[derive(Debug, Clone, Default)]
+struct UserNpcs {
+    names: HashMap<u32, String>,
+    bosses: HashMap<u32, bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,7 +90,7 @@ fn start_service(
     s: &Settings,
     recordings: &Path,
     fights: &Sender<EncounterSummary>,
-    npc_names: &HashMap<u32, String>,
+    npcs: &UserNpcs,
     counting: bool,
 ) -> Service {
     Service::start(Options {
@@ -89,16 +98,27 @@ fn start_service(
         idle_timeout_s: s.idle_timeout_s,
         keep_finished: 50,
         on_finished: Some(fights.clone()),
-        npc_names: npc_names.clone(),
+        npc_names: npcdata::names(&npcs.names),
+        bosses: npcdata::bosses(&npcs.bosses),
+        boss_only: s.boss_only,
         counting,
     })
 }
 
-fn load_npc_names(path: &Path) -> HashMap<u32, String> {
+/// Reads a JSON file; missing or broken files give the default.
+fn load_json<T: DeserializeOwned + Default>(path: &Path) -> T {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
+}
+
+fn save_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let json = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| format!("can't save {}: {e}", path.display()))
 }
 
 fn open_history(app: &AppHandle) -> History {
@@ -247,7 +267,7 @@ fn delete_all_fights(app: AppHandle, state: State<'_, AppState>) -> Result<usize
 }
 
 /// Names an NPC (by mob code) everywhere: live fights and saved history. An empty name
-/// goes back to "NPC <code>".
+/// goes back to the bundled name, or "NPC <code>".
 #[tauri::command]
 fn name_npc(
     app: AppHandle,
@@ -257,30 +277,93 @@ fn name_npc(
 ) -> Result<(), String> {
     let name: String = name.trim().chars().take(64).collect();
     let names = {
-        let mut names = state.npc_names.lock().map_err(|e| e.to_string())?;
+        let mut npcs = state.npcs.lock().map_err(|e| e.to_string())?;
         if name.is_empty() {
-            names.remove(&code);
+            npcs.names.remove(&code);
         } else {
-            names.insert(code, name.clone());
+            npcs.names.insert(code, name.clone());
         }
-        names.clone()
+        npcs.names.clone()
     };
-    if let Some(dir) = state.npc_names_path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let json = serde_json::to_string_pretty(&names).map_err(|e| e.to_string())?;
-    std::fs::write(&state.npc_names_path, json)
-        .map_err(|e| format!("can't save NPC names: {e}"))?;
+    save_json(&state.npc_names_path, &names)?;
+    let names = npcdata::names(&names);
+    let shown = names
+        .get(&code)
+        .cloned()
+        .unwrap_or_else(|| format!("NPC {code}"));
     if let Ok(service) = state.service.lock() {
         service.set_npc_names(names);
     }
-    let shown = if name.is_empty() {
-        format!("NPC {code}")
-    } else {
-        name
-    };
     with_history(&state, |s| s.rename_target(code, &shown))?;
     let _ = app.emit("history", ());
+    Ok(())
+}
+
+/// Marks an NPC (by mob code) as a boss (true), not a boss (false), or clears the mark
+/// (None: back to the bundled list or its HP).
+#[tauri::command]
+fn mark_boss(state: State<'_, AppState>, code: u32, boss: Option<bool>) -> Result<(), String> {
+    let marks = {
+        let mut npcs = state.npcs.lock().map_err(|e| e.to_string())?;
+        match boss {
+            Some(b) => npcs.bosses.insert(code, b),
+            None => npcs.bosses.remove(&code),
+        };
+        npcs.bosses.clone()
+    };
+    save_json(&state.npc_bosses_path, &marks)?;
+    if let Ok(service) = state.service.lock() {
+        service.set_bosses(npcdata::bosses(&marks));
+    }
+    Ok(())
+}
+
+/// Writes the user's NPC names and boss marks to the Downloads folder (to share them for the
+/// bundled list); returns the file's path.
+#[tauri::command]
+fn export_npcs(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    let npcs = state.npcs.lock().map_err(|e| e.to_string())?.clone();
+    let mut out: BTreeMap<u32, serde_json::Map<String, serde_json::Value>> = BTreeMap::new();
+    for (code, name) in &npcs.names {
+        out.entry(*code)
+            .or_default()
+            .insert("name".into(), name.clone().into());
+    }
+    for (code, boss) in &npcs.bosses {
+        out.entry(*code)
+            .or_default()
+            .insert("boss".into(), (*boss).into());
+    }
+    if out.is_empty() {
+        return Err("No names or boss marks to export yet".into());
+    }
+    let npcs: serde_json::Map<String, serde_json::Value> = out
+        .into_iter()
+        .map(|(code, entry)| (code.to_string(), entry.into()))
+        .collect();
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().app_config_dir())
+        .map_err(|e| e.to_string())?;
+    let path = dir.join("a2meter-npc-names.json");
+    save_json(&path, &serde_json::json!({ "npcs": npcs }))?;
+    Ok(path.display().to_string())
+}
+
+/// Counts only boss fights (on) or every fight (off); from the overlay's own button.
+#[tauri::command]
+fn set_boss_only(app: AppHandle, state: State<'_, AppState>, on: bool) -> Result<(), String> {
+    update_settings(&app, &state, |s| s.boss_only = on)?;
+    if let Ok(service) = state.service.lock() {
+        service.set_boss_only(on);
+    }
+    let notice = if on {
+        "Boss only: other NPCs are ignored"
+    } else {
+        "Counting all fights"
+    };
+    let _ = app.emit("notice", notice);
     Ok(())
 }
 
@@ -306,13 +389,13 @@ fn save_settings(
     if old.capture_changed(&new) {
         let mut service = state.service.lock().map_err(|e| e.to_string())?;
         service.stop();
-        let names = state
-            .npc_names
-            .lock()
-            .map(|n| n.clone())
-            .unwrap_or_default();
+        let npcs = state.npcs.lock().map(|n| n.clone()).unwrap_or_default();
         let counting = state.counting.load(Ordering::SeqCst);
-        *service = start_service(&new, &state.recordings, &state.fights_tx, &names, counting);
+        *service = start_service(&new, &state.recordings, &state.fights_tx, &npcs, counting);
+    } else if old.boss_only != new.boss_only
+        && let Ok(service) = state.service.lock()
+    {
+        service.set_boss_only(new.boss_only);
     }
     if new.history_days != old.history_days
         && with_history(&state, |s| {
@@ -498,7 +581,11 @@ fn main() {
             let handle = app.handle().clone();
             let settings_path = app.path().app_config_dir()?.join("settings.json");
             let npc_names_path = app.path().app_config_dir()?.join("npc_names.json");
-            let npc_names = load_npc_names(&npc_names_path);
+            let npc_bosses_path = app.path().app_config_dir()?.join("npc_bosses.json");
+            let npcs = UserNpcs {
+                names: load_json(&npc_names_path),
+                bosses: load_json(&npc_bosses_path),
+            };
             let settings = Settings::load(&settings_path);
             let recordings = recordings_dir(&handle);
             let history = open_history(&handle);
@@ -514,13 +601,14 @@ fn main() {
                 Err(e) => eprintln!("{e}"),
             }
             let counting = !settings.start_paused;
-            let service = start_service(&settings, &recordings, &fights_tx, &npc_names, counting);
+            let service = start_service(&settings, &recordings, &fights_tx, &npcs, counting);
             app.manage(AppState {
                 service: Mutex::new(service),
                 history,
                 fights_tx,
-                npc_names: Mutex::new(npc_names),
+                npcs: Mutex::new(npcs),
                 npc_names_path,
+                npc_bosses_path,
                 settings: Mutex::new(settings.clone()),
                 settings_path,
                 recordings,
@@ -577,6 +665,9 @@ fn main() {
             delete_fights,
             delete_all_fights,
             name_npc,
+            mark_boss,
+            export_npcs,
+            set_boss_only,
             set_overlay_opacity,
             set_overlay_metric,
             get_settings,

@@ -18,7 +18,8 @@ A passive combat meter for **Aion 2** (global servers) on Windows. It reads the 
 - **Party aware:** your real party from the game, summon and pet damage credited to their owner.
 - **Overlay:** transparent, always on top, click-through, adjustable opacity; switch to the full window with a hotkey.
 - **Start / Pause:** count only the fights you care about, e.g. a boss.
-- **NPC names:** the game only sends NPC codes, so you can name a target once and it sticks.
+- **NPC and boss names:** the game only sends NPC codes; names for dungeon bosses and many named NPCs ship with the app (from [MetaBot.GG](https://metabot.gg/en/aion-2/dungeons)), and you can name any other target once and it sticks.
+- **Boss fights only:** optionally count only boss fights (the ☆ button on the overlay); hits on other NPCs are ignored.
 
 ## Privacy and safety
 
@@ -84,7 +85,10 @@ cd app && npx tauri build --no-bundle   # a2meter.exe
 | `crates/a2cli` | `a2meter-cli` |
 | `app/` | desktop app: Tauri 2 (`src-tauri/`) + Vue 3 (`src/`) |
 | `tools/a2tools` | Python protocol analysis CLI (`uv run a2 --help`), see [docs/ANALYSIS.md](docs/ANALYSIS.md) |
+| `data/npc-names.json` | NPC names and bosses that ship with the meter; rebuild with `uv run a2 npc-names` (add `--merge a2meter-npc-names.json` for names exported from the app) |
 
 ## License
 
 Copyright 2026 Jose Cynon Luna. Licensed under the [Apache License 2.0](LICENSE).
+
+`data/npc-names.json` is not covered by that license: the NPC names are the game's own text, collected by [MetaBot.GG](https://metabot.gg/en/aion-2) from the AION 2 global client (each entry links the page it came from).

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use a2combat::{Config, EncounterSummary, Engine, PlayerRow};
 use a2proto::messages::special;
 use a2proto::{
@@ -801,4 +803,52 @@ fn a_fight_where_nothing_was_dealt_is_not_kept() {
     e.handle(1_000, &dmg(BOSS, ALLY, 1_415)); // one stray hit taken, nothing else
     e.handle(1_000, &hp(ALLY, 5_000));
     assert!(finish(e).is_empty());
+}
+
+fn spawn_hp(actor: u32, mob_code: u32, max_hp: u64) -> Message {
+    Message::NpcSpawn(NpcSpawn {
+        actor,
+        mob_code,
+        hp: max_hp,
+        max_hp,
+        owner: None,
+        enrage_at_ms: None,
+    })
+}
+
+#[test]
+fn bosses_by_code_or_by_hp() {
+    let mut e = Engine::new(Config::default());
+    e.handle(0, &spawn_hp(BOSS, 2_300_812, 9_860_000));
+    e.handle(0, &spawn_hp(MOB, 2_300_301, 1_140_000));
+    e.handle(0, &spawn_hp(301, 2_300_999, 20_000));
+    assert!(e.is_boss(BOSS), "big HP");
+    assert!(!e.is_boss(MOB));
+    e.set_bosses(HashMap::from([(2_300_812, false), (2_300_999, true)]));
+    assert!(!e.is_boss(BOSS), "a known code wins over HP");
+    assert!(e.is_boss(301));
+}
+
+#[test]
+fn boss_only_ignores_other_npcs() {
+    let mut e = Engine::new(Config::default());
+    e.set_boss_only(true);
+    me(&mut e);
+    e.handle(0, &spawn_hp(BOSS, 2_300_812, 9_860_000));
+    e.handle(0, &spawn_hp(MOB, 2_300_301, 1_140_000));
+    // trash alone never makes a fight
+    e.handle(100, &dmg(ME, MOB, 500));
+    e.handle(200, &dmg(MOB, ME, 50));
+    assert!(e.current().is_none());
+    // inside a boss fight, trash damage dealt is ignored but its hits on you count
+    e.handle(1_000, &dmg(ME, BOSS, 1_000));
+    e.handle(1_100, &dmg(ME, MOB, 500));
+    e.handle(1_200, &dmg(MOB, ME, 50));
+    let s = finish(e);
+    assert_eq!(s.len(), 1);
+    let me_row = row(&s[0], "Me");
+    assert_eq!(me_row.damage, 1_000);
+    assert_eq!(me_row.damage_taken, 50);
+    assert!(s[0].main_target_boss);
+    assert_eq!(s[0].targets.len(), 1);
 }
