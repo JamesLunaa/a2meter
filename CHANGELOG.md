@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.3] - 2026-12-07
 
 ### Added
 - Overlay: Heal and Taken columns next to damage (Heal follows the DPS/DMG switch: HPS or total). Click a column header to rank players by it; the bar behind a row shows its share of that column. The overlay opens a little wider (resize it if yours was saved narrower).
@@ -9,6 +9,9 @@
 ### Fixed
 - Summons the game doesn't announce with an owner showed as separate rows like `#27665`; they now count for the party member whose class skills they use (when only one party member has that class).
 - Fights of other players nearby that you and your party took no part in are no longer shown or saved.
+
+### Verification status
+- The character-switch fix from 0.1.2 is confirmed in a live session (two characters, dungeons on servers the meter hadn't seen before).
 
 ## [0.1.2] - 2026-12-07
 
