@@ -4,6 +4,8 @@ A passive combat meter for **Aion 2** (global servers) on Windows. It reads the 
 
 > Unofficial fan project, not affiliated with or endorsed by NCSOFT. Third-party tools may be against the game's terms of service; use it at your own risk.
 
+![a2meter: the overlay ranking a party by DPS, hit-type breakdown, and local-only data (sample data)](docs/media/a2meter.webp)
+
 ## Features
 
 - **Live meter:** DPS, total damage and fight time; party ranking with damage share.
