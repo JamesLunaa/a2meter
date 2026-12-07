@@ -19,7 +19,7 @@ use a2service::{EncounterSummary, Options, Service, Snapshot, Source, npcdata};
 use a2store::{Filter, Page, Store};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use settings::{OverlayMetric, Settings};
+use settings::{OverlayMetric, OverlaySort, Settings};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_window_state::StateFlags;
@@ -430,6 +430,16 @@ fn set_overlay_metric(
     update_settings(&app, &state, |s| s.overlay_metric = metric)
 }
 
+/// Changes only which overlay column ranks the players (from the overlay's column headers).
+#[tauri::command]
+fn set_overlay_sort(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    sort: OverlaySort,
+) -> Result<(), String> {
+    update_settings(&app, &state, |s| s.overlay_sort = sort)
+}
+
 /// Applies a change that needs no capture restart, saves it and tells every window.
 fn update_settings(
     app: &AppHandle,
@@ -670,6 +680,7 @@ fn main() {
             set_boss_only,
             set_overlay_opacity,
             set_overlay_metric,
+            set_overlay_sort,
             get_settings,
             save_settings,
             get_view_state,

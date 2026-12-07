@@ -138,6 +138,8 @@ export interface Hotkeys {
 
 /** What the overlay shows per player. */
 export type OverlayMetric = "dps" | "damage";
+/** Which overlay column ranks the players. */
+export type OverlaySort = "damage" | "heal" | "taken";
 
 export interface Settings {
   idle_timeout_s: number;
@@ -146,6 +148,7 @@ export interface Settings {
   overlay_opacity: number;
   overlay_scale: number;
   overlay_metric: OverlayMetric;
+  overlay_sort: OverlaySort;
   start_in_overlay: boolean;
   hotkeys: Hotkeys;
   history_days: number;

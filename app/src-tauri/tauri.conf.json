@@ -24,7 +24,7 @@
         "label": "overlay",
         "title": "a2meter overlay",
         "url": "overlay.html",
-        "width": 300,
+        "width": 360,
         "height": 230,
         "minWidth": 200,
         "minHeight": 80,
